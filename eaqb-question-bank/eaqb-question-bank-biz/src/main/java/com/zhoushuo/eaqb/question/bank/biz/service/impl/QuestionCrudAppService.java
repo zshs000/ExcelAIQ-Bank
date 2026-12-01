@@ -231,11 +231,7 @@ public class QuestionCrudAppService {
 
         try {
             Long currentUserId = questionAccessSupport.requireCurrentUserId();
-            QuestionDO queryCondition = new QuestionDO();
-            queryCondition.setCreatedBy(currentUserId);
-            List<QuestionDO> authorizedQuestions = questionDOMapper.selectByExample(queryCondition).stream()
-                    .filter(question -> ids.contains(question.getId()))
-                    .collect(Collectors.toList());
+            List<QuestionDO> authorizedQuestions = questionDOMapper.selectDeleteCandidates(ids, currentUserId);
 
             if (authorizedQuestions.isEmpty()) {
                 log.warn("没有权限删除指定的题目或题目不存在");
@@ -273,6 +269,8 @@ public class QuestionCrudAppService {
                 return Response.success(message);
             }
             return Response.success();
+        } catch (BizException e) {
+            throw e;
         } catch (Exception e) {
             log.error("删除题目失败，参数: {}", ids, e);
             throw new BizException(ResponseCodeEnum.QUESTION_DELETE_FAILED);

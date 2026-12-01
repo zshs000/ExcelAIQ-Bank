@@ -37,6 +37,8 @@ public interface QuestionDOMapper {
      */
     List<QuestionDO> selectByExample(QuestionDO questionDO);
 
+    List<QuestionDO> selectDeleteCandidates(@Param("ids") List<Long> ids, @Param("createdBy") Long createdBy);
+
     /**
      * 批量删除
      * @param authorizedIds

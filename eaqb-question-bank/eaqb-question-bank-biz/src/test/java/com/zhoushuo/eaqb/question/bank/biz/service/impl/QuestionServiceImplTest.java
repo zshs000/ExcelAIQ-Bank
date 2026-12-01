@@ -357,11 +357,9 @@ class QuestionServiceImplTest {
 
     @Test
     void deleteQuestions_noAuthorizedIds_shouldReturnSuccessWithMessage() {
-        // Given: 用户请求删除 [1,2]，但本人可见题目只有 [3]。
+        // Given: 用户请求删除 [1,2]，查询未命中本人题目。
         LoginUserContextHolder.setUserId(123L);
-        when(questionDOMapper.selectByExample(any(QuestionDO.class))).thenReturn(List.of(
-                QuestionDO.builder().id(3L).createdBy(123L).build()
-        ));
+        when(questionDOMapper.selectDeleteCandidates(List.of(1L, 2L), 123L)).thenReturn(List.of());
 
         // When: 执行删除。
         Response<?> response = questionService.deleteQuestions(List.of(1L, 2L));
@@ -376,10 +374,9 @@ class QuestionServiceImplTest {
     void deleteQuestions_authorizedIds_shouldDeleteBatch() {
         // Given: 用户请求删除 [1,2,3]，本人可删题目为 [2,3]。
         LoginUserContextHolder.setUserId(123L);
-        when(questionDOMapper.selectByExample(any(QuestionDO.class))).thenReturn(List.of(
+        when(questionDOMapper.selectDeleteCandidates(List.of(1L, 2L, 3L), 123L)).thenReturn(List.of(
                 QuestionDO.builder().id(2L).createdBy(123L).processStatus("WAITING").build(),
-                QuestionDO.builder().id(3L).createdBy(123L).processStatus("PROCESS_FAILED").build(),
-                QuestionDO.builder().id(4L).createdBy(123L).processStatus("WAITING").build()
+                QuestionDO.builder().id(3L).createdBy(123L).processStatus("PROCESS_FAILED").build()
         ));
         when(questionDOMapper.deleteBatchByCreatorAndStatuses(anyList(), eq(123L), anyList())).thenReturn(2);
 
@@ -398,7 +395,7 @@ class QuestionServiceImplTest {
     void deleteQuestions_onlyNonMutableStatus_shouldReturnStatusError() {
         // Given: 当前用户命中的题目都处于不可删除状态。
         LoginUserContextHolder.setUserId(123L);
-        when(questionDOMapper.selectByExample(any(QuestionDO.class))).thenReturn(List.of(
+        when(questionDOMapper.selectDeleteCandidates(List.of(9L, 10L), 123L)).thenReturn(List.of(
                 QuestionDO.builder().id(9L).createdBy(123L).processStatus("REVIEW_PENDING").build(),
                 QuestionDO.builder().id(10L).createdBy(123L).processStatus("COMPLETED").build()
         ));
@@ -417,7 +414,7 @@ class QuestionServiceImplTest {
     void deleteQuestions_mixedMutableAndNonMutable_shouldDeletePartialAndReturnMessage() {
         // Given: 命中题目里既有可删状态，也有不可删状态。
         LoginUserContextHolder.setUserId(123L);
-        when(questionDOMapper.selectByExample(any(QuestionDO.class))).thenReturn(List.of(
+        when(questionDOMapper.selectDeleteCandidates(List.of(21L, 22L, 23L), 123L)).thenReturn(List.of(
                 QuestionDO.builder().id(21L).createdBy(123L).processStatus("WAITING").build(),
                 QuestionDO.builder().id(22L).createdBy(123L).processStatus("REVIEW_PENDING").build(),
                 QuestionDO.builder().id(23L).createdBy(123L).processStatus("PROCESS_FAILED").build()
@@ -515,7 +512,7 @@ class QuestionServiceImplTest {
     @Test
     void deleteQuestions_statusChangedBeforeDelete_shouldReturnSkippedMessage() {
         LoginUserContextHolder.setUserId(123L);
-        when(questionDOMapper.selectByExample(any(QuestionDO.class))).thenReturn(List.of(
+        when(questionDOMapper.selectDeleteCandidates(List.of(31L), 123L)).thenReturn(List.of(
                 QuestionDO.builder().id(31L).createdBy(123L).processStatus("WAITING").build()
         ));
         when(questionDOMapper.deleteBatchByCreatorAndStatuses(anyList(), eq(123L), anyList())).thenReturn(0);

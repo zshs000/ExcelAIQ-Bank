@@ -53,6 +53,16 @@
     order by updated_time desc
   </select>
 
+  <select id="selectDeleteCandidates" resultMap="BaseResultMap">
+    select id, process_status
+    from t_question_bank
+    where created_by = #{createdBy,jdbcType=BIGINT}
+      and id in
+    <foreach collection="ids" item="id" open="(" separator="," close=")">
+      #{id,jdbcType=BIGINT}
+    </foreach>
+  </select>
+
   <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
     delete from t_question_bank
     where id = #{id,jdbcType=BIGINT}

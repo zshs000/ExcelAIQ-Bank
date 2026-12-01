@@ -84,6 +84,25 @@ class QuestionCrudAppServiceTest {
         assertNull(PageHelper.getLocalPage());
     }
 
+    @Test
+    void deleteQuestions_shouldNotLoadEntireUserQuestionBank() {
+        when(accessSupport.requireCurrentUserId()).thenReturn(123L);
+
+        service.deleteQuestions(List.of(1L, 2L));
+
+        verify(mapper, never()).selectByExample(any());
+        verify(mapper).selectDeleteCandidates(List.of(1L, 2L), 123L);
+    }
+
+    @Test
+    void deleteQuestions_shouldPreserveBusinessError() {
+        BizException failure = new BizException(ResponseCodeEnum.NO_PERMISSION);
+        when(accessSupport.requireCurrentUserId()).thenThrow(failure);
+
+        assertSame(failure, assertThrows(BizException.class, () -> service.deleteQuestions(List.of(1L))));
+        verifyNoInteractions(mapper);
+    }
+
     private QuestionPageQueryDTO pageRequest() {
         QuestionPageQueryDTO request = new QuestionPageQueryDTO();
         request.setPage(2);
