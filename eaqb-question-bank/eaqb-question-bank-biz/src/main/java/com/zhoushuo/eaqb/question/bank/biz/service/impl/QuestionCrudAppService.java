@@ -1,5 +1,6 @@
 package com.zhoushuo.eaqb.question.bank.biz.service.impl;
 
+import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInfo;
 import com.zhoushuo.eaqb.question.bank.biz.domain.dataobject.QuestionDO;
@@ -207,16 +208,17 @@ public class QuestionCrudAppService {
 
     public Response<?> pageQuestions(QuestionPageQueryDTO request) {
         log.info("开始分页查询题目，请求参数: {}", request);
-        PageHelper.startPage(request.getPage(), request.getPageSize());
-
         QuestionDO query = new QuestionDO();
         BeanUtils.copyProperties(request, query);
         query.setCreatedBy(questionAccessSupport.requireCurrentUserId());
 
-        List<QuestionVO> questionVOList = questionDOMapper.selectByExample(query).stream()
-                .map(this::toQuestionVO)
-                .collect(Collectors.toList());
-        return Response.success(new PageInfo<>(questionVOList));
+        try (Page<QuestionDO> ignored = PageHelper.startPage(request.getPage(), request.getPageSize())) {
+            PageInfo<QuestionDO> sourcePage = new PageInfo<>(questionDOMapper.selectByExample(query));
+            PageInfo<QuestionVO> result = new PageInfo<>();
+            BeanUtils.copyProperties(sourcePage, result, "list");
+            result.setList(sourcePage.getList().stream().map(this::toQuestionVO).collect(Collectors.toList()));
+            return Response.success(result);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
