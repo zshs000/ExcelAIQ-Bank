@@ -67,12 +67,13 @@ public class QuestionImportBatchCleanupScheduler {
             if (timedOutBatchIds.isEmpty()) {
                 return;
             }
-            questionImportBatchDOMapper.markAbortedByIds(
+            int abortedCount = questionImportBatchDOMapper.markAbortedByIds(
                     timedOutBatchIds,
                     QuestionImportBatchStatusEnum.APPENDING.getCode(),
+                    updatedBefore,
                     APPENDING_TIMEOUT_MESSAGE
             );
-            log.info("中止超时导入批次完成, count={}", timedOutBatchIds.size());
+            log.info("中止超时导入批次完成, count={}", abortedCount);
         } catch (Exception e) {
             log.error("中止超时导入批次异常", e);
         }
@@ -90,12 +91,13 @@ public class QuestionImportBatchCleanupScheduler {
             if (timedOutBatchIds.isEmpty()) {
                 return;
             }
-            questionImportBatchDOMapper.markFailedByIds(
+            int failedCount = questionImportBatchDOMapper.markFailedByIds(
                     timedOutBatchIds,
                     QuestionImportBatchStatusEnum.BINDING_IDS.getCode(),
+                    updatedBefore,
                     BINDING_IDS_TIMEOUT_MESSAGE
             );
-            log.info("标记超时 formal_id 绑定批次失败完成, count={}", timedOutBatchIds.size());
+            log.info("标记超时 formal_id 绑定批次失败完成, count={}", failedCount);
         } catch (Exception e) {
             log.error("标记超时 formal_id 绑定批次失败异常", e);
         }

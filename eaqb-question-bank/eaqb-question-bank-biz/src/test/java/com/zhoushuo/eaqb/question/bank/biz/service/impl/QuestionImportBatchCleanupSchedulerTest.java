@@ -60,9 +60,9 @@ class QuestionImportBatchCleanupSchedulerTest {
                 .thenReturn(List.of(3L));
         when(questionImportBatchDOMapper.selectExpiredBatchIdsByStatusAndUpdatedBefore("ABORTED", abortedCutoff, 200))
                 .thenReturn(List.of(4L));
-        when(questionImportBatchDOMapper.markAbortedByIds(List.of(9L, 10L), "APPENDING",
+        when(questionImportBatchDOMapper.markAbortedByIds(List.of(9L, 10L), "APPENDING", appendingCutoff,
                 "import batch timed out before finish/commit")).thenReturn(2);
-        when(questionImportBatchDOMapper.markFailedByIds(List.of(11L), "BINDING_IDS",
+        when(questionImportBatchDOMapper.markFailedByIds(List.of(11L), "BINDING_IDS", bindingIdsCutoff,
                 "import batch timed out while binding formal ids")).thenReturn(1);
 
         scheduler.cleanupExpiredImportBatches();
@@ -73,9 +73,9 @@ class QuestionImportBatchCleanupSchedulerTest {
         verify(questionImportBatchDOMapper).selectCommittedBatchIdsWithTempBefore(committedCutoff, 200);
         verify(questionImportBatchDOMapper).selectExpiredBatchIdsByStatusAndUpdatedBefore("FAILED", failedCutoff, 200);
         verify(questionImportBatchDOMapper).selectExpiredBatchIdsByStatusAndUpdatedBefore("ABORTED", abortedCutoff, 200);
-        verify(questionImportBatchDOMapper).markAbortedByIds(List.of(9L, 10L), "APPENDING",
+        verify(questionImportBatchDOMapper).markAbortedByIds(List.of(9L, 10L), "APPENDING", appendingCutoff,
                 "import batch timed out before finish/commit");
-        verify(questionImportBatchDOMapper).markFailedByIds(List.of(11L), "BINDING_IDS",
+        verify(questionImportBatchDOMapper).markFailedByIds(List.of(11L), "BINDING_IDS", bindingIdsCutoff,
                 "import batch timed out while binding formal ids");
 
         InOrder inOrder = inOrder(questionImportTempDOMapper, questionImportBatchDOMapper);
@@ -110,8 +110,8 @@ class QuestionImportBatchCleanupSchedulerTest {
 
         scheduler.cleanupExpiredImportBatches();
 
-        verify(questionImportBatchDOMapper, never()).markAbortedByIds(any(), any(), any());
-        verify(questionImportBatchDOMapper, never()).markFailedByIds(any(), any(), any());
+        verify(questionImportBatchDOMapper, never()).markAbortedByIds(any(), any(), any(), any());
+        verify(questionImportBatchDOMapper, never()).markFailedByIds(any(), any(), any(), any());
         verify(questionImportTempDOMapper, never()).deleteByBatchIds(any());
         verify(questionImportBatchDOMapper, never()).deleteByIds(any());
     }

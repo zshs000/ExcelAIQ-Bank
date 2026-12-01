@@ -27,6 +27,7 @@ public interface QuestionImportBatchDOMapper {
 
     int markFailedByIds(@Param("ids") List<Long> ids,
                         @Param("expectedStatus") String expectedStatus,
+                        @Param("updatedBefore") LocalDateTime updatedBefore,
                         @Param("errorMessage") String errorMessage);
 
     int markBindingIds(@Param("id") Long id,
@@ -49,6 +50,7 @@ public interface QuestionImportBatchDOMapper {
 
     int markAbortedByIds(@Param("ids") List<Long> ids,
                          @Param("expectedStatus") String expectedStatus,
+                         @Param("updatedBefore") LocalDateTime updatedBefore,
                          @Param("errorMessage") String errorMessage);
 
     List<Long> selectExpiredBatchIdsByStatusAndUpdatedBefore(@Param("status") String status,

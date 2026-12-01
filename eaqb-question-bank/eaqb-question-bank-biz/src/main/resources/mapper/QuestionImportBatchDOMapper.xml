@@ -107,6 +107,7 @@
         error_message = #{errorMessage,jdbcType=VARCHAR},
         updated_time = now()
     where status = #{expectedStatus,jdbcType=VARCHAR}
+      and updated_time &lt; #{updatedBefore,jdbcType=TIMESTAMP}
       and id in
     <foreach collection="ids" item="id" open="(" separator="," close=")">
       #{id,jdbcType=BIGINT}
@@ -159,6 +160,7 @@
         error_message = #{errorMessage,jdbcType=VARCHAR},
         updated_time = now()
     where status = #{expectedStatus,jdbcType=VARCHAR}
+      and updated_time &lt; #{updatedBefore,jdbcType=TIMESTAMP}
       and id in
     <foreach collection="ids" item="id" open="(" separator="," close=")">
       #{id,jdbcType=BIGINT}
