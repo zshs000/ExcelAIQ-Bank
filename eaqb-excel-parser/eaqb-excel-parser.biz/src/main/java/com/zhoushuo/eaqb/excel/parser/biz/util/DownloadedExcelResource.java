@@ -24,17 +24,18 @@ public class DownloadedExcelResource implements AutoCloseable {
     @Override
     public void close() throws IOException {
         IOException closeException = null;
+        // 先关闭响应，中止未读完的响应体，避免流的 close() 为复用连接继续下载剩余内容。
         try {
-            if (inputStream != null) {
-                inputStream.close();
+            if (response != null) {
+                response.close();
             }
         } catch (IOException ex) {
             closeException = ex;
         }
 
         try {
-            if (response != null) {
-                response.close();
+            if (inputStream != null) {
+                inputStream.close();
             }
         } catch (IOException ex) {
             if (closeException == null) {

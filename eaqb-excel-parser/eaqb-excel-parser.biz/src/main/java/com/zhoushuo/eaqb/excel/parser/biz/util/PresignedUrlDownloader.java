@@ -1,58 +1,75 @@
 package com.zhoushuo.eaqb.excel.parser.biz.util;
-import lombok.extern.slf4j.Slf4j;
+import org.apache.http.HttpEntity;
 import org.apache.http.HttpStatus;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClientBuilder;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-@Slf4j
+@Component
 public class PresignedUrlDownloader {
-    private static final CloseableHttpClient httpClient = HttpClientBuilder.create().build();
+    private final CloseableHttpClient httpClient;
+
+    public PresignedUrlDownloader(@Qualifier("excelDownloadHttpClient") CloseableHttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
 
     /**
-     * 最简单的下载方法
+     * 关闭返回的流时，一并关闭 HTTP 响应。
      */
-    public static InputStream downloadFromUrl(String presignedUrl) throws IOException {
-        HttpGet httpGet = new HttpGet(presignedUrl);
-
-        return httpClient.execute(httpGet, response -> {
-            if ( response.getStatusLine().getStatusCode()  != HttpStatus.SC_OK) {
-                throw new IOException("下载失败，HTTP状态码: " +  response.getStatusLine().getStatusCode() );
+    public InputStream downloadFromUrl(String presignedUrl) throws IOException {
+        DownloadedExcelResource resource = downloadWithResponse(presignedUrl);
+        return new FilterInputStream(resource.getInputStream()) {
+            @Override
+            public void close() throws IOException {
+                resource.close();
             }
-            return response.getEntity().getContent();
-        });
+        };
     }
 
     /**
      * 直接下载为字节数组（适用于小文件）
      */
-    public static byte[] downloadAsBytes(String presignedUrl) throws IOException {
+    public byte[] downloadAsBytes(String presignedUrl) throws IOException {
         try (InputStream is = downloadFromUrl(presignedUrl)) {
             return is.readAllBytes();
         }
     }
 
     /**
-     * 正确方案：返回流的同时，需要手动关闭的HttpResponse（交给调用者管理生命周期）
-     * 目的：保持流式读取，不加载整个文件到内存，符合EasyExcel设计初衷
+     * 流式下载，由调用者通过 try-with-resources 关闭返回值。
      */
-    public static DownloadedExcelResource downloadWithResponse(String presignedUrl) throws IOException {
+    public DownloadedExcelResource downloadWithResponse(String presignedUrl) throws IOException {
         HttpGet httpGet = new HttpGet(presignedUrl);
         CloseableHttpResponse response = httpClient.execute(httpGet);
 
-        if (response.getStatusLine().getStatusCode() != HttpStatus.SC_OK) {
-            // 状态码异常时，必须先关闭响应，避免泄漏
-            response.close();
-            throw new IOException("下载失败，HTTP状态码: " + response.getStatusLine().getStatusCode());
+        try {
+            int status = response.getStatusLine().getStatusCode();
+            if (status != HttpStatus.SC_OK) {
+                throw new IOException("下载失败，HTTP状态码: " + status);
+            }
+            HttpEntity entity = response.getEntity();
+            if (entity == null) {
+                throw new IOException("下载失败，HTTP响应体为空");
+            }
+            InputStream inputStream = entity.getContent();
+            if (inputStream == null) {
+                throw new IOException("下载失败，HTTP响应流为空");
+            }
+            return new DownloadedExcelResource(inputStream, response);
+        } catch (IOException | RuntimeException | Error failure) {
+            try {
+                response.close();
+            } catch (IOException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
         }
-
-        // 返回流和响应对象（流由响应对象持有，需要一起关闭）
-        InputStream inputStream = response.getEntity().getContent();
-        return new DownloadedExcelResource(inputStream, response);
     }
 
 

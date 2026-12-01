@@ -9,6 +9,9 @@ import com.zhoushuo.eaqb.excel.parser.biz.model.vo.ExcelProcessVO;
 import com.zhoushuo.eaqb.excel.parser.biz.rpc.OssRpcService;
 import com.zhoushuo.eaqb.excel.parser.biz.rpc.QuestionBankRpcService;
 import com.zhoushuo.eaqb.excel.parser.biz.service.support.ExcelFileRecordSupport;
+import com.zhoushuo.eaqb.excel.parser.biz.config.ExcelDownloadConfig;
+import com.zhoushuo.eaqb.excel.parser.biz.util.PresignedUrlDownloader;
+import org.apache.http.impl.client.CloseableHttpClient;
 import com.zhoushuo.eaqb.question.bank.req.AppendImportChunkRequestDTO;
 import com.zhoushuo.eaqb.question.bank.req.CommitImportBatchRequestDTO;
 import com.zhoushuo.eaqb.question.bank.req.CreateImportBatchRequestDTO;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayOutputStream;
@@ -62,12 +66,17 @@ class ExcelParseAppServiceTest {
     @Mock
     private ExcelFileRecordSupport excelFileRecordSupport;
 
+    private final CloseableHttpClient downloadHttpClient = new ExcelDownloadConfig().excelDownloadHttpClient();
+    @Spy
+    private PresignedUrlDownloader presignedUrlDownloader = new PresignedUrlDownloader(downloadHttpClient);
+
     @InjectMocks
     private ExcelParseAppService excelParseAppService;
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws IOException {
         LoginUserContextHolder.remove();
+        downloadHttpClient.close();
     }
 
     @Test

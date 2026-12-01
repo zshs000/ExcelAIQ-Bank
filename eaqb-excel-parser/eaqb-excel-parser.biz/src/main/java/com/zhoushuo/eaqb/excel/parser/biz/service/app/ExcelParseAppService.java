@@ -57,6 +57,8 @@ public class ExcelParseAppService {
     private EasyExcelConfig easyExcelConfig;
     @Resource
     private ExcelFileRecordSupport excelFileRecordSupport;
+    @Resource
+    private PresignedUrlDownloader presignedUrlDownloader;
 
     public Response<?> parseExcelFileById(Long fileId) {
         Long currentUserId = LoginUserContextHolder.getUserId();
@@ -258,7 +260,7 @@ public class ExcelParseAppService {
     }
 
     private DownloadedExcelResource downloadExcelFile(String downloadUrl) throws IOException {
-        return PresignedUrlDownloader.downloadWithResponse(downloadUrl);
+        return presignedUrlDownloader.downloadWithResponse(downloadUrl);
     }
 
     private int safeCount(Integer value) {
