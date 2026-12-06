@@ -50,7 +50,7 @@
         and created_by = #{createdBy,jdbcType=BIGINT}
       </if>
     </where>
-    order by updated_time desc
+    order by updated_time desc, id desc
   </select>
 
   <select id="selectDeleteCandidates" resultMap="BaseResultMap">
