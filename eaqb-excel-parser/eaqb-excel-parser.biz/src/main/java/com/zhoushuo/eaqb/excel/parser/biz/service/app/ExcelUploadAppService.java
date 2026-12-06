@@ -105,23 +105,23 @@ public class ExcelUploadAppService {
     }
 
     private Response<?> validateTemplateAndBuildFailureResponse(MultipartFile file, String originalFilename) {
-        log.info("1. 开始Excel校验流程");
+        long startTime = System.nanoTime();
         ExcelTemplateValidator validator = new ExcelTemplateValidator();
         try (InputStream inputStream = file.getInputStream()) {
-            log.info("2. 创建输入流成功");
             if (inputStream.available() == 0) {
                 log.error("文件内容为空");
                 throw new BizException(ResponseCodeEnum.FILE_EMPTY_ERROR);
             }
 
-            log.info("3. 开始EasyExcel读取");
             // 上传校验链路：需要读取表头本身做模板校验，因此不跳过表头，
             // 交给 validator 自行判断第 1 行是否合法。
             EasyExcel.read(inputStream, validator)
                     .sheet()
                     .headRowNumber(0)
                     .doRead();
-            log.info("4. EasyExcel读取完成，错误数: {}", validator.getErrorMessages().size());
+            log.info("Excel校验完成, dataRows={}, errorCount={}, durationMs={}",
+                    validator.getDataRowCount(), validator.getErrorCount(),
+                    (System.nanoTime() - startTime) / 1_000_000);
 
             if (validator.isValid()) {
                 return null;
@@ -135,7 +135,6 @@ public class ExcelUploadAppService {
 
     private Response<?> buildValidationFailureResponse(MultipartFile file, String originalFilename, List<String> errors) {
         String errorMessages = String.join("\n", errors);
-        log.error("Excel文件内容校验失败: {}", errorMessages);
 
         Long preUploadId = Long.valueOf(distributedIdGeneratorRpcService.getPreFileId());
         ExcelPreUploadRecordDO record = ExcelPreUploadRecordDO.builder()

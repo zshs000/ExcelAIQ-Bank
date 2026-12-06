@@ -2,7 +2,6 @@ package com.zhoushuo.eaqb.excel.parser.biz.util;
 
 import com.alibaba.excel.context.AnalysisContext;
 import com.alibaba.excel.event.AnalysisEventListener;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,7 +16,6 @@ import java.util.Map;
  * 2. 发现单行错误时不中断，持续收集后续行错误，便于一次性反馈。
  * 3. 错误总量设上限，防止超大文件导致错误列表无限膨胀。
  */
-@Slf4j
 public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, String>> {
 
     // 错误明细最大保留条数，超出后使用“已截断”提示替换最后一条。
@@ -30,6 +28,7 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
     private int currentRowNum = 0;
     // 不含表头和空行；校验失败的数据行也计入。
     private int dataRowCount = 0;
+    private int errorCount = 0;
     // 标记是否已经发生错误截断，避免重复写入截断提示。
     private boolean errorTruncated = false;
 
@@ -39,8 +38,6 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
 
         // 将Map转换为List（保持列顺序）
         List<String> rowData = convertMapToOrderedList(data);
-
-        log.info("处理第{}行数据: {}", currentRowNum, rowData);
 
         // 跳过空行
         if (isBlankRow(rowData)) {
@@ -192,6 +189,7 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
      * 超过上限时，将最后一条替换为“已截断”提示，避免错误明细无限膨胀。
      */
     private void addError(String message) {
+        errorCount++;
         if (!errorTruncated && errorMessages.size() < MAX_ERROR_MESSAGES) {
             errorMessages.add(message);
             return;
@@ -208,6 +206,14 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
      */
     public boolean isValid() {
         return errorMessages.isEmpty();
+    }
+
+    public int getDataRowCount() {
+        return dataRowCount;
+    }
+
+    public int getErrorCount() {
+        return errorCount;
     }
 
     /**

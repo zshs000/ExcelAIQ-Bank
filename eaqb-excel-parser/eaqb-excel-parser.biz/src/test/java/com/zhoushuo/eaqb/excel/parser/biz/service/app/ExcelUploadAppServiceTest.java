@@ -1,6 +1,10 @@
 package com.zhoushuo.eaqb.excel.parser.biz.service.app;
 
 import com.alibaba.excel.EasyExcel;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.dataobject.ExcelPreUploadRecordDO;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.dataobject.FileInfoDO;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.mapper.ExcelPreUploadRecordDOMapper;
@@ -10,6 +14,7 @@ import com.zhoushuo.eaqb.excel.parser.biz.model.vo.ExcelFileUploadVO;
 import com.zhoushuo.eaqb.excel.parser.biz.rpc.DistributedIdGeneratorRpcService;
 import com.zhoushuo.eaqb.excel.parser.biz.rpc.OssRpcService;
 import com.zhoushuo.eaqb.excel.parser.biz.service.support.ExcelFileRecordSupport;
+import com.zhoushuo.eaqb.excel.parser.biz.util.ExcelTemplateValidator;
 import com.zhoushuo.framework.biz.context.holder.LoginUserContextHolder;
 import com.zhoushuo.framework.common.exception.BizException;
 import com.zhoushuo.framework.common.response.Response;
@@ -24,14 +29,17 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
+import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -224,6 +232,135 @@ class ExcelUploadAppServiceTest {
                         List.of(" ", "\t", " ")
                 ))
         );
+    }
+
+    @Test
+    void uploadExcelFile_whenErrorsAreTruncated_shouldLogActualCountAndKeepCappedDetails() throws Exception {
+        LoginUserContextHolder.setUserId(123L);
+        when(distributedIdGeneratorRpcService.getPreFileId()).thenReturn("7005");
+        List<List<String>> rows = new ArrayList<>();
+        for (int i = 0; i < 101; i++) {
+            rows.add(List.of("PRIVATE_CONTENT " + i, "PRIVATE_ANSWER " + i, "PRIVATE_ANALYSIS_" + i));
+        }
+        ExcelFileUploadDTO dto = new ExcelFileUploadDTO();
+        dto.setFile(new MockMultipartFile(
+                "file", "truncated-errors.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                buildExcelBytes(rows)
+        ));
+
+        List<ILoggingEvent> logs = captureValidationLogs(() -> {
+            Response<?> response = excelUploadAppService.uploadExcelFile(dto);
+            assertTrue(response.isSuccess());
+            ExcelFileUploadVO vo = (ExcelFileUploadVO) response.getData();
+            assertEquals(7005L, vo.getPreUploadId());
+            assertEquals("FAIL", vo.getVerifyStatus());
+            assertNull(vo.getFileId());
+        });
+
+        ArgumentCaptor<ExcelPreUploadRecordDO> recordCaptor = ArgumentCaptor.forClass(ExcelPreUploadRecordDO.class);
+        verify(excelPreUploadRecordDOMapper).insert(recordCaptor.capture());
+        String[] errors = recordCaptor.getValue().getErrorMessages().split("\\n");
+        List<ILoggingEvent> summaries = logs.stream()
+                .filter(event -> event.getFormattedMessage().contains("Excel校验完成"))
+                .toList();
+        assertAll(
+                () -> assertEquals(200, errors.length),
+                () -> assertTrue(errors[errors.length - 1].contains("已截断")),
+                () -> assertTrue(logs.stream().noneMatch(event ->
+                        event.getFormattedMessage().contains("PRIVATE_")), "截断后仍不得把正文打进日志"),
+                () -> assertEquals(1, summaries.size()),
+                () -> assertTrue(summaries.stream().anyMatch(event -> event.getLevel() == Level.INFO
+                        && event.getFormattedMessage().matches(".*dataRows=101, errorCount=202, durationMs=\\d+.*")),
+                        "汇总应记录全部202个错误，不使用截断后的明细条数")
+        );
+        verify(distributedIdGeneratorRpcService, never()).getFileId();
+        verify(fileInfoDOMapper, never()).insert(any(FileInfoDO.class));
+        verify(ossRpcService, never()).uploadExcel(any(), any());
+        verify(excelFileRecordSupport, never()).markUploadSuccess(any(FileInfoDO.class), any());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("validationLogCases")
+    void uploadExcelFile_shouldLogOneValidationSummaryWithoutWorkbookContent(
+            String name, List<List<String>> rows, boolean valid, int expectedErrors) throws Exception {
+        LoginUserContextHolder.setUserId(123L);
+        if (valid) {
+            when(distributedIdGeneratorRpcService.getFileId()).thenReturn("9003");
+            when(ossRpcService.uploadExcel(any(), eq("9003.xlsx"))).thenReturn("excel/123/9003.xlsx");
+        } else {
+            when(distributedIdGeneratorRpcService.getPreFileId()).thenReturn("7003");
+        }
+        ExcelFileUploadDTO dto = new ExcelFileUploadDTO();
+        dto.setFile(new MockMultipartFile(
+                "file", name + ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                buildRawExcelBytes(rows)
+        ));
+
+        List<ILoggingEvent> logs = captureValidationLogs(() -> {
+            Response<?> response = excelUploadAppService.uploadExcelFile(dto);
+            assertTrue(response.isSuccess());
+        });
+
+        List<ILoggingEvent> summaries = logs.stream()
+                .filter(event -> event.getFormattedMessage().contains("Excel校验完成"))
+                .toList();
+        assertAll(
+                () -> assertTrue(logs.stream().noneMatch(event ->
+                        event.getFormattedMessage().contains("PRIVATE_")), "校验日志不应包含工作表内容"),
+                () -> assertEquals(1, summaries.size(), "每次校验应只有一条完成汇总"),
+                () -> assertTrue(summaries.stream().anyMatch(event -> event.getLevel() == Level.INFO
+                                && event.getFormattedMessage().matches(".*dataRows=2.*errorCount=" + expectedErrors
+                                + ".*durationMs=\\d+.*")),
+                        "汇总应包含不计表头和空行的数据行数、错误数和非负耗时")
+        );
+    }
+
+    private static Stream<Arguments> validationLogCases() {
+        return Stream.of(
+                Arguments.of("valid", List.of(
+                        List.of("题目", "答案", "解析"),
+                        List.of("PRIVATE_CONTENT_ONE", "PRIVATE_ANSWER_ONE", "PRIVATE_ANALYSIS_ONE"),
+                        List.of("", "", ""),
+                        List.of("PRIVATE_CONTENT_TWO", "PRIVATE_ANSWER_TWO", "PRIVATE_ANALYSIS_TWO")
+                ), true, 0),
+                Arguments.of("invalid-content", List.of(
+                        List.of("题目", "答案", "解析"),
+                        List.of("PRIVATE_CONTENT ONE", "PRIVATE_ANSWER_ONE", "PRIVATE_ANALYSIS_ONE"),
+                        List.of("", "", ""),
+                        List.of("PRIVATE_CONTENT_TWO", "PRIVATE_ANSWER_TWO", "PRIVATE_ANALYSIS_TWO")
+                ), false, 1),
+                Arguments.of("invalid-header", List.of(
+                        List.of("PRIVATE_HEADER", "答案", "解析"),
+                        List.of("PRIVATE_CONTENT_ONE", "PRIVATE_ANSWER_ONE", "PRIVATE_ANALYSIS_ONE"),
+                        List.of("", "", ""),
+                        List.of("PRIVATE_CONTENT_TWO", "PRIVATE_ANSWER_TWO", "PRIVATE_ANALYSIS_TWO")
+                ), false, 1)
+        );
+    }
+
+    private static List<ILoggingEvent> captureValidationLogs(Runnable action) {
+        Logger uploadLogger = (Logger) LoggerFactory.getLogger(ExcelUploadAppService.class);
+        Logger validatorLogger = (Logger) LoggerFactory.getLogger(ExcelTemplateValidator.class);
+        Level uploadLevel = uploadLogger.getLevel();
+        Level validatorLevel = validatorLogger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        uploadLogger.setLevel(Level.INFO);
+        validatorLogger.setLevel(Level.INFO);
+        uploadLogger.addAppender(appender);
+        validatorLogger.addAppender(appender);
+        try {
+            action.run();
+            return List.copyOf(appender.list);
+        } finally {
+            uploadLogger.detachAppender(appender);
+            validatorLogger.detachAppender(appender);
+            uploadLogger.setLevel(uploadLevel);
+            validatorLogger.setLevel(validatorLevel);
+            appender.stop();
+        }
     }
 
     private static byte[] buildExcelBytes(List<List<String>> rows) throws IOException {
