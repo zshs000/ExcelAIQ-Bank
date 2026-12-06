@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -27,8 +28,10 @@ public class QuestionAdminController {
 
     @GetMapping("/outbox/failed")
     @ApiOperationLog(description = "管理员查看失败 outbox 列表")
-    public Response<List<FailedOutboxEventVO>> listFailedOutboxEvents() {
-        return questionOutboxAdminAppService.listFailedOutboxEvents();
+    public Response<List<FailedOutboxEventVO>> listFailedOutboxEvents(
+            @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
+            @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
+        return questionOutboxAdminAppService.listFailedOutboxEvents(pageNum, pageSize);
     }
 
     @PostMapping("/outbox/{eventId}/retry")

@@ -9,8 +9,10 @@ import com.zhoushuo.eaqb.question.bank.biz.domain.mapper.QuestionProcessTaskDOMa
 import com.zhoushuo.eaqb.question.bank.biz.enums.OutboxEventStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessTaskStatusEnum;
+import com.zhoushuo.eaqb.question.bank.biz.enums.ResponseCodeEnum;
 import com.zhoushuo.eaqb.question.bank.biz.model.vo.FailedOutboxEventVO;
 import com.zhoushuo.framework.biz.context.holder.LoginUserContextHolder;
+import com.zhoushuo.framework.common.exception.BizException;
 import com.zhoushuo.framework.common.response.Response;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -20,7 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -42,14 +43,17 @@ public class QuestionOutboxAdminAppService {
     }
 
     public Response<List<FailedOutboxEventVO>> listFailedOutboxEvents() {
-        List<QuestionOutboxEventDO> failedEvents = questionOutboxEventDOMapper.selectByEventStatus(OutboxEventStatusEnum.FAILED.getCode());
-        if (failedEvents == null || failedEvents.isEmpty()) {
-            return Response.success(Collections.emptyList());
+        return listFailedOutboxEvents(1, 20);
+    }
+
+    public Response<List<FailedOutboxEventVO>> listFailedOutboxEvents(int pageNum, int pageSize) {
+        if (pageNum < 1 || pageSize < 1 || pageSize > 100) {
+            throw new BizException(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(),
+                    "pageNum 必须大于 0，pageSize 必须为 1–100");
         }
-        List<FailedOutboxEventVO> result = failedEvents.stream()
-                .map(this::toFailedOutboxEventVO)
-                .collect(Collectors.toList());
-        return Response.success(result);
+        long offset = (long) (pageNum - 1) * pageSize;
+        List<FailedOutboxEventVO> result = questionOutboxEventDOMapper.selectFailedEventPage(offset, pageSize);
+        return Response.success(result == null ? Collections.emptyList() : result);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -145,31 +149,6 @@ public class QuestionOutboxAdminAppService {
         if (eventUpdatedRows <= 0) {
             throw new IllegalStateException("恢复 outbox 到 RETRYABLE 失败，请稍后重试");
         }
-    }
-
-    private FailedOutboxEventVO toFailedOutboxEventVO(QuestionOutboxEventDO event) {
-        QuestionProcessTaskDO task = event == null || event.getTaskId() == null
-                ? null
-                : questionProcessTaskDOMapper.selectByPrimaryKey(event.getTaskId());
-        QuestionDO question = task == null || task.getQuestionId() == null
-                ? null
-                : questionDOMapper.selectByPrimaryKey(task.getQuestionId());
-        return FailedOutboxEventVO.builder()
-                .eventId(event == null ? null : event.getId())
-                .taskId(event == null ? null : event.getTaskId())
-                .questionId(task == null ? null : task.getQuestionId())
-                .mode(task == null ? null : task.getMode())
-                .eventStatus(event == null ? null : event.getEventStatus())
-                .taskStatus(task == null ? null : task.getTaskStatus())
-                .questionStatus(question == null ? null : question.getProcessStatus())
-                .sourceQuestionStatus(task == null ? null : task.getSourceQuestionStatus())
-                .dispatchRetryCount(event == null ? null : event.getDispatchRetryCount())
-                .nextRetryTime(event == null ? null : event.getNextRetryTime())
-                .lastError(event == null ? null : event.getLastError())
-                .lastErrorTime(event == null ? null : event.getLastErrorTime())
-                .createdTime(event == null ? null : event.getCreatedTime())
-                .updatedTime(event == null ? null : event.getUpdatedTime())
-                .build();
     }
 
     private String resolveSourceQuestionStatus(QuestionProcessTaskDO task) {

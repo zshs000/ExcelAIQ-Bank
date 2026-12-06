@@ -9,10 +9,14 @@ import com.zhoushuo.eaqb.question.bank.biz.domain.mapper.QuestionProcessTaskDOMa
 import com.zhoushuo.eaqb.question.bank.biz.enums.OutboxEventStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessTaskStatusEnum;
+import com.zhoushuo.eaqb.question.bank.biz.enums.ResponseCodeEnum;
 import com.zhoushuo.eaqb.question.bank.biz.model.vo.FailedOutboxEventVO;
 import com.zhoushuo.framework.common.response.Response;
+import com.zhoushuo.framework.common.exception.BizException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -28,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -64,12 +69,17 @@ class QuestionOutboxAdminAppServiceTest {
     @Test
     void listFailedOutboxEvents_shouldReturnFailedEventsWithTaskAndQuestionSnapshot() {
         LocalDateTime now = LocalDateTime.now();
-        when(questionOutboxEventDOMapper.selectByEventStatus(OutboxEventStatusEnum.FAILED.getCode()))
+        when(questionOutboxEventDOMapper.selectFailedEventPage(0L, 20))
                 .thenReturn(List.of(
-                        QuestionOutboxEventDO.builder()
-                                .id(9001L)
+                        FailedOutboxEventVO.builder()
+                                .eventId(9001L)
                                 .taskId(8001L)
+                                .questionId(7001L)
+                                .mode("GENERATE")
                                 .eventStatus(OutboxEventStatusEnum.FAILED.getCode())
+                                .taskStatus(QuestionProcessTaskStatusEnum.FAILED.getCode())
+                                .questionStatus(QuestionProcessStatusEnum.WAITING.getCode())
+                                .sourceQuestionStatus(QuestionProcessStatusEnum.WAITING.getCode())
                                 .dispatchRetryCount(8)
                                 .lastError("mq down")
                                 .lastErrorTime(now.minusMinutes(1))
@@ -77,24 +87,6 @@ class QuestionOutboxAdminAppServiceTest {
                                 .updatedTime(now)
                                 .build()
                 ));
-        when(questionProcessTaskDOMapper.selectByPrimaryKey(8001L)).thenReturn(
-                QuestionProcessTaskDO.builder()
-                        .id(8001L)
-                        .questionId(7001L)
-                        .mode("GENERATE")
-                        .taskStatus(QuestionProcessTaskStatusEnum.FAILED.getCode())
-                        .sourceQuestionStatus(QuestionProcessStatusEnum.WAITING.getCode())
-                        .failureReason("mq down")
-                        .build()
-        );
-        when(questionDOMapper.selectByPrimaryKey(7001L)).thenReturn(
-                QuestionDO.builder()
-                        .id(7001L)
-                        .processStatus(QuestionProcessStatusEnum.WAITING.getCode())
-                        .content("题目A")
-                        .build()
-        );
-
         Response<List<FailedOutboxEventVO>> response = questionOutboxAdminAppService.listFailedOutboxEvents();
 
         assertTrue(response.isSuccess());
@@ -108,6 +100,29 @@ class QuestionOutboxAdminAppServiceTest {
         assertEquals(QuestionProcessTaskStatusEnum.FAILED.getCode(), vo.getTaskStatus());
         assertEquals(QuestionProcessStatusEnum.WAITING.getCode(), vo.getQuestionStatus());
         assertEquals("mq down", vo.getLastError());
+        verifyNoInteractions(questionProcessTaskDOMapper, questionDOMapper);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,20", "-1,20", "1,0", "1,-1", "1,101"})
+    void listFailedOutboxEvents_shouldRejectInvalidPaginationBeforeQuery(int pageNum, int pageSize) {
+        BizException exception = assertThrows(BizException.class,
+                () -> questionOutboxAdminAppService.listFailedOutboxEvents(pageNum, pageSize));
+
+        assertEquals(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(), exception.getErrorCode());
+        verifyNoInteractions(questionOutboxEventDOMapper, questionProcessTaskDOMapper, questionDOMapper);
+    }
+
+    @Test
+    void listFailedOutboxEvents_shouldComputeLargeOffsetWithoutIntegerOverflow() {
+        when(questionOutboxEventDOMapper.selectFailedEventPage(214748364600L, 100)).thenReturn(List.of());
+
+        Response<List<FailedOutboxEventVO>> response =
+                questionOutboxAdminAppService.listFailedOutboxEvents(Integer.MAX_VALUE, 100);
+
+        assertTrue(response.isSuccess());
+        assertTrue(response.getData().isEmpty());
+        verify(questionOutboxEventDOMapper).selectFailedEventPage(214748364600L, 100);
     }
 
     @Test

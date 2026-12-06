@@ -44,6 +44,36 @@
     order by created_time asc, id asc
   </select>
 
+  <resultMap id="FailedEventResultMap" type="com.zhoushuo.eaqb.question.bank.biz.model.vo.FailedOutboxEventVO">
+    <id column="event_id" property="eventId" />
+    <result column="task_id" property="taskId" />
+    <result column="question_id" property="questionId" />
+    <result column="mode" property="mode" />
+    <result column="event_status" property="eventStatus" />
+    <result column="task_status" property="taskStatus" />
+    <result column="question_status" property="questionStatus" />
+    <result column="source_question_status" property="sourceQuestionStatus" />
+    <result column="dispatch_retry_count" property="dispatchRetryCount" />
+    <result column="next_retry_time" property="nextRetryTime" />
+    <result column="last_error" property="lastError" />
+    <result column="last_error_time" property="lastErrorTime" />
+    <result column="created_time" property="createdTime" />
+    <result column="updated_time" property="updatedTime" />
+  </resultMap>
+
+  <select id="selectFailedEventPage" resultMap="FailedEventResultMap">
+    select e.id as event_id, e.task_id, t.question_id, t.mode, e.event_status,
+           t.task_status, q.process_status as question_status, t.source_question_status,
+           e.dispatch_retry_count, e.next_retry_time, e.last_error, e.last_error_time,
+           e.created_time, e.updated_time
+    from question_outbox_event e
+    left join question_process_task t on t.id = e.task_id
+    left join t_question_bank q on q.id = t.question_id
+    where e.event_status = 'FAILED'
+    order by e.created_time asc, e.id asc
+    limit #{limit,jdbcType=INTEGER} offset #{offset,jdbcType=BIGINT}
+  </select>
+
   <select id="selectDispatchableEvents" resultMap="BaseResultMap">
     select id, task_id, event_status, dispatch_retry_count, next_retry_time, last_error, last_error_time, created_time, updated_time
     from question_outbox_event
