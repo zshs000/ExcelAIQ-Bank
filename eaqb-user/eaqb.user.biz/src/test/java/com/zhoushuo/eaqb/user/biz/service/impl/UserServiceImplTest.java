@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.ArgumentCaptor;
 
@@ -377,6 +378,70 @@ class UserServiceImplTest {
             assertEquals(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(), ex.getErrorCode());
             verify(ossRpcService, never()).uploadAvatar(any());
             verify(userDOMapper, never()).updateByPrimaryKeySelective(any());
+        } finally {
+            LoginUserContextHolder.remove();
+        }
+    }
+
+    @Test
+    void updateUserInfo_validImagesAndInvalidNickname_shouldRejectBeforeAnyUpload() {
+        UpdateUserInfoReqVO request = validImageUpdateRequest();
+        request.setNickname("x");
+
+        assertRejectedBeforeAnyUpload(request, IllegalArgumentException.class);
+    }
+
+    @Test
+    void updateUserInfo_validImagesAndInvalidEaqbId_shouldRejectBeforeAnyUpload() {
+        UpdateUserInfoReqVO request = validImageUpdateRequest();
+        request.setEaqbId("invalid-id");
+
+        assertRejectedBeforeAnyUpload(request, IllegalArgumentException.class);
+    }
+
+    @Test
+    void updateUserInfo_validImagesAndInvalidSex_shouldRejectBeforeAnyUpload() {
+        UpdateUserInfoReqVO request = validImageUpdateRequest();
+        request.setSex(99);
+
+        assertRejectedBeforeAnyUpload(request, IllegalArgumentException.class);
+    }
+
+    @Test
+    void updateUserInfo_validImagesAndInvalidIntroduction_shouldRejectBeforeAnyUpload() {
+        UpdateUserInfoReqVO request = validImageUpdateRequest();
+        request.setIntroduction("a".repeat(101));
+
+        assertRejectedBeforeAnyUpload(request, IllegalArgumentException.class);
+    }
+
+    @Test
+    void updateUserInfo_validAvatarAndInvalidBackground_shouldRejectBeforeAnyUpload() {
+        UpdateUserInfoReqVO request = validImageUpdateRequest();
+        request.setBackgroundImg(new MockMultipartFile(
+                "backgroundImg", "background.txt", "text/plain", new byte[]{1}
+        ));
+
+        assertRejectedBeforeAnyUpload(request, BizException.class);
+    }
+
+    private UpdateUserInfoReqVO validImageUpdateRequest() {
+        return UpdateUserInfoReqVO.builder()
+                .avatar(new MockMultipartFile(
+                        "avatar", "avatar.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47}
+                ))
+                .backgroundImg(new MockMultipartFile(
+                        "backgroundImg", "background.jpg", "image/jpeg", new byte[]{(byte) 0xFF, (byte) 0xD8}
+                ))
+                .build();
+    }
+
+    private void assertRejectedBeforeAnyUpload(UpdateUserInfoReqVO request,
+                                               Class<? extends Throwable> expectedException) {
+        LoginUserContextHolder.setUserId(6004L);
+        try {
+            assertThrows(expectedException, () -> userService.updateUserInfo(request));
+            verifyNoInteractions(ossRpcService, userDOMapper);
         } finally {
             LoginUserContextHolder.remove();
         }

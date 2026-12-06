@@ -86,12 +86,6 @@ public class UserServiceImpl implements UserService {
 
         if (Objects.nonNull(avatarFile)) {
             ImageUploadValidator.validate(avatarFile);
-            String avatarObjectKey = ossRpcService.uploadAvatar(avatarFile);
-            log.info("==> 调用 oss 服务成功，上传头像，objectKey：{}", avatarObjectKey);
-
-
-            userDO.setAvatarObjectKey(avatarObjectKey);
-            needUpdate = true;
         }
 
         // 昵称
@@ -137,6 +131,17 @@ public class UserServiceImpl implements UserService {
         MultipartFile backgroundImgFile = updateUserInfoReqVO.getBackgroundImg();
         if (Objects.nonNull(backgroundImgFile)) {
             ImageUploadValidator.validate(backgroundImgFile);
+        }
+
+        // 本地校验全部通过后再上传，避免无效请求覆盖已有图片。
+        if (Objects.nonNull(avatarFile)) {
+            String avatarObjectKey = ossRpcService.uploadAvatar(avatarFile);
+            log.info("==> 调用 oss 服务成功，上传头像，objectKey：{}", avatarObjectKey);
+            userDO.setAvatarObjectKey(avatarObjectKey);
+            needUpdate = true;
+        }
+
+        if (Objects.nonNull(backgroundImgFile)) {
             String backgroundImgObjectKey = ossRpcService.uploadBackground(backgroundImgFile);
             log.info("==> 调用 oss 服务成功，上传背景图，objectKey：{}", backgroundImgObjectKey);
 
