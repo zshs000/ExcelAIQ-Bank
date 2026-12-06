@@ -17,4 +17,7 @@ public @interface ApiOperationLog {
      */
     String description() default "";
 
+    /** 是否记录响应内容；包含令牌等敏感数据的接口应关闭。 */
+    boolean recordResponse() default true;
+
 }

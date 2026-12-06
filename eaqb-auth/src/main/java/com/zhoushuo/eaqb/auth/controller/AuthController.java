@@ -19,7 +19,7 @@ public class AuthController {
     private AuthService userService;
 
     @PostMapping("/login")
-    @ApiOperationLog(description = "用户登录/注册")
+    @ApiOperationLog(description = "用户登录/注册", recordResponse = false)
     public Response<String> loginAndRegister(@Validated @RequestBody UserLoginReqVO userLoginReqVO) {
         return userService.loginAndRegister(userLoginReqVO);
     }

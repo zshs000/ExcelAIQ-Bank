@@ -56,7 +56,8 @@ public class ApiOperationLogAspect {
         String argsJsonStr = Arrays.stream(args).map(toJsonStr()).collect(Collectors.joining(", "));
 
         // 功能描述信息
-        String description = getApiOperationLogDescription(joinPoint);
+        ApiOperationLog operationLog = getApiOperationLog(joinPoint);
+        String description = operationLog.description();
 
         // 打印请求相关参数
         log.info("====== 请求开始: [{}], 入参: {}, 请求类: {}, 请求方法: {} =================================== ",
@@ -69,29 +70,30 @@ public class ApiOperationLogAspect {
         long executionTime = System.currentTimeMillis() - startTime;
 
         // 打印出参等相关信息
-        log.info("====== 请求结束: [{}], 耗时: {}ms, 出参: {} =================================== ",
-                description, executionTime, toJsonStr().apply(result));
+        if (operationLog.recordResponse()) {
+            log.info("====== 请求结束: [{}], 耗时: {}ms, 出参: {} =================================== ",
+                    description, executionTime, toJsonStr().apply(result));
+        } else {
+            log.info("====== 请求结束: [{}], 耗时: {}ms =================================== ",
+                    description, executionTime);
+        }
 
         return result;
     }
 
     /**
-     * 获取注解的描述信息
+     * 获取操作日志注解
      * @param joinPoint
      * @return
      */
-    private String getApiOperationLogDescription(ProceedingJoinPoint joinPoint) {
+    private ApiOperationLog getApiOperationLog(ProceedingJoinPoint joinPoint) {
         // 1. 从 ProceedingJoinPoint 获取 MethodSignature
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
 
         // 2. 使用 MethodSignature 获取当前被注解的 Method
         Method method = signature.getMethod();
 
-        // 3. 从 Method 中提取 LogExecution 注解
-        ApiOperationLog apiOperationLog = method.getAnnotation(ApiOperationLog.class);
-
-        // 4. 从 LogExecution 注解中获取 description 属性
-        return apiOperationLog.description();
+        return method.getAnnotation(ApiOperationLog.class);
     }
 
     /**
