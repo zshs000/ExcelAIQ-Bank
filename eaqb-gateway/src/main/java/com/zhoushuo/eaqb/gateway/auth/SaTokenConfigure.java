@@ -44,7 +44,6 @@ public class SaTokenConfigure {
                     SaRouter.match("/auth/logout", r -> StpUtil.checkRole("common_user"));
                     SaRouter.match("/excel-parser/upload", r -> {
                         log.debug("开始检查用户角色，loginId: {}", StpUtil.getLoginId());
-                        log.debug("当前用户角色列表: {}", StpUtil.getRoleList());
                         StpUtil.checkRole("common_user");
                         log.debug("角色检查通过");
                     });
