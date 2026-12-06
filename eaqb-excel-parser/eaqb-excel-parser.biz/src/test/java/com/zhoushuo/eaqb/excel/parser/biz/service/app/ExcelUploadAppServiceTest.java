@@ -16,6 +16,9 @@ import com.zhoushuo.framework.common.response.Response;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -27,6 +30,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -36,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -176,6 +181,49 @@ class ExcelUploadAppServiceTest {
         assertEquals("upload failed", ex.getErrorMessage());
         verify(fileInfoDOMapper).insert(any(FileInfoDO.class));
         verify(excelFileRecordSupport).markUploadStatus(9002L, ExcelFileRecordSupport.FILE_STATUS_UPLOAD_FAILED, null);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("emptyDataCases")
+    void uploadExcelFile_whenWorksheetHasNoData_shouldOnlySaveValidationFailure(
+            String name, List<List<String>> rows) throws Exception {
+        LoginUserContextHolder.setUserId(123L);
+        when(distributedIdGeneratorRpcService.getPreFileId()).thenReturn("7004");
+        ExcelFileUploadDTO dto = new ExcelFileUploadDTO();
+        dto.setFile(new MockMultipartFile(
+                "file", name + ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                buildRawExcelBytes(rows)
+        ));
+
+        Response<?> response = excelUploadAppService.uploadExcelFile(dto);
+
+        assertTrue(response.isSuccess());
+        ExcelFileUploadVO vo = (ExcelFileUploadVO) response.getData();
+        assertEquals(7004L, vo.getPreUploadId());
+        assertEquals("FAIL", vo.getVerifyStatus());
+        assertNull(vo.getFileId());
+        ArgumentCaptor<ExcelPreUploadRecordDO> recordCaptor = ArgumentCaptor.forClass(ExcelPreUploadRecordDO.class);
+        verify(excelPreUploadRecordDOMapper).insert(recordCaptor.capture());
+        assertEquals(7004L, recordCaptor.getValue().getId());
+        assertEquals("FAIL", recordCaptor.getValue().getVerifyStatus());
+        assertTrue(recordCaptor.getValue().getErrorMessages().contains("没有数据内容"));
+        verify(distributedIdGeneratorRpcService, never()).getFileId();
+        verify(fileInfoDOMapper, never()).insert(any(FileInfoDO.class));
+        verify(ossRpcService, never()).uploadExcel(any(), any());
+        verify(excelFileRecordSupport, never()).markUploadSuccess(any(FileInfoDO.class), any());
+    }
+
+    private static Stream<Arguments> emptyDataCases() {
+        return Stream.of(
+                Arguments.of("blank-sheet", List.of()),
+                Arguments.of("header-only", List.of(List.of("题目", "答案", "解析"))),
+                Arguments.of("header-and-blank-rows", List.of(
+                        List.of("题目", "答案", "解析"),
+                        List.of("", "", ""),
+                        List.of(" ", "\t", " ")
+                ))
+        );
     }
 
     private static byte[] buildExcelBytes(List<List<String>> rows) throws IOException {

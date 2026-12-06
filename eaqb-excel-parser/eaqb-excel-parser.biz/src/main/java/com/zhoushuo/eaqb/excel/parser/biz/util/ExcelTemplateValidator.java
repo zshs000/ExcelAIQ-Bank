@@ -28,6 +28,8 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
     private boolean headerChecked = false;
     // 当前处理到的 Excel 行号（从 1 开始）。
     private int currentRowNum = 0;
+    // 不含表头和空行；校验失败的数据行也计入。
+    private int dataRowCount = 0;
     // 标记是否已经发生错误截断，避免重复写入截断提示。
     private boolean errorTruncated = false;
 
@@ -57,6 +59,7 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
         }
 
         // 校验内容行
+        dataRowCount++;
         validateContent(rowData);
     }
     /**
@@ -176,8 +179,10 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
 
     @Override
     public void doAfterAllAnalysed(AnalysisContext context) {
-        // 文件仅有标题行时，补充一个总结性错误提示。
-        if (headerChecked && currentRowNum <= 1) {
+        if (!headerChecked) {
+            addError("第1行必须是表头，必须是：题目、答案、解析");
+        }
+        if (dataRowCount == 0) {
             addError("文件没有数据内容，请至少添加一行题目");
         }
     }
