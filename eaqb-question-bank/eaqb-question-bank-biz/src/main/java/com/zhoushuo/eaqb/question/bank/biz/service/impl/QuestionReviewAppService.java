@@ -30,6 +30,7 @@ public class QuestionReviewAppService {
     private static final String DECISION_REJECT = "REJECT";
     private static final String REVIEW_STATUS_REVIEWED = "REVIEWED";
     private static final String REVIEW_STATUS_DISCARDED = "DISCARDED";
+    private static final int EMPTY_AI_SUGGESTION = -2;
 
     @Autowired
     private QuestionDOMapper questionDOMapper;
@@ -79,6 +80,10 @@ public class QuestionReviewAppService {
                 ? reviewValidatedQuestion(current, currentUserId, currentStatus, nextStatus, normalizedDecision)
                 : reviewGeneratedQuestion(current, currentStatus, nextStatus, normalizedDecision);
 
+        if (updatedRows == EMPTY_AI_SUGGESTION) {
+            return Response.fail(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(),
+                    "AI 建议答案为空，无法采纳，请选择保留原答案或驳回");
+        }
         if (updatedRows < 0) {
             return Response.fail(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(),
                     reviewMode + " 模式下不允许执行 " + normalizedDecision);
@@ -106,6 +111,9 @@ public class QuestionReviewAppService {
         if (record == null) {
             log.warn("校验审核失败，未找到待审核校验记录，questionId={}", current.getId());
             return 0;
+        }
+        if (DECISION_APPLY_AI.equals(decision) && StringUtils.isBlank(record.getAiSuggestedAnswer())) {
+            return EMPTY_AI_SUGGESTION;
         }
 
         LocalDateTime now = LocalDateTime.now();
