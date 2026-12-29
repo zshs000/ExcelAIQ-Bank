@@ -11,12 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.perf4j.StopWatch;
 import org.perf4j.slf4j.Slf4JStopWatch;
 
-import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -24,7 +21,6 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 @Slf4j
 public class SegmentIDGenImpl implements IDGen {
@@ -51,7 +47,7 @@ public class SegmentIDGenImpl implements IDGen {
     private static final long SEGMENT_DURATION = 15 * 60 * 1000L;
     private ExecutorService service = new ThreadPoolExecutor(5, Integer.MAX_VALUE, 60L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new UpdateThreadFactory());
     private volatile boolean initOK = false;
-    private Map<String, SegmentBuffer> cache = new ConcurrentHashMap<String, SegmentBuffer>();
+    private volatile Map<String, SegmentBuffer> cache = Map.of();
     private IDAllocDao dao;
 
     public static class UpdateThreadFactory implements ThreadFactory {
@@ -101,40 +97,23 @@ public class SegmentIDGenImpl implements IDGen {
         StopWatch sw = new Slf4JStopWatch();
         try {
             List<String> dbTags = dao.getAllTags();
-            if (dbTags == null || dbTags.isEmpty()) {
-                return;
+            Map<String, SegmentBuffer> previous = cache;
+            Map<String, SegmentBuffer> refreshed = new HashMap<>();
+            for (String tag : dbTags) {
+                SegmentBuffer buffer = previous.get(tag);
+                if (buffer == null) {
+                    buffer = new SegmentBuffer();
+                    buffer.setKey(tag);
+                    log.info("Add tag {} from db to IdCache", tag);
+                }
+                refreshed.put(tag, buffer);
             }
-            List<String> cacheTags = new ArrayList<String>(cache.keySet());
-            Set<String> insertTagsSet = new HashSet<>(dbTags);
-            Set<String> removeTagsSet = new HashSet<>(cacheTags);
-            //db中新加的tags灌进cache
-            for(int i = 0; i < cacheTags.size(); i++){
-                String tmp = cacheTags.get(i);
-                if(insertTagsSet.contains(tmp)){
-                    insertTagsSet.remove(tmp);
+            for (String tag : previous.keySet()) {
+                if (!refreshed.containsKey(tag)) {
+                    log.info("Remove tag {} from IdCache", tag);
                 }
             }
-            for (String tag : insertTagsSet) {
-                SegmentBuffer buffer = new SegmentBuffer();
-                buffer.setKey(tag);
-                Segment segment = buffer.getCurrent();
-                segment.setValue(new AtomicLong(0));
-                segment.setMax(0);
-                segment.setStep(0);
-                cache.put(tag, buffer);
-                log.info("Add tag {} from db to IdCache, SegmentBuffer {}", tag, buffer);
-            }
-            //cache中已失效的tags从cache删除
-            for(int i = 0; i < dbTags.size(); i++){
-                String tmp = dbTags.get(i);
-                if(removeTagsSet.contains(tmp)){
-                    removeTagsSet.remove(tmp);
-                }
-            }
-            for (String tag : removeTagsSet) {
-                cache.remove(tag);
-                log.info("Remove tag {} from IdCache", tag);
-            }
+            cache = Map.copyOf(refreshed);
         } catch (Exception e) {
             log.warn("update cache from db exception", e);
         } finally {
@@ -147,24 +126,24 @@ public class SegmentIDGenImpl implements IDGen {
         if (!initOK) {
             return new Result(EXCEPTION_ID_IDCACHE_INIT_FALSE, Status.EXCEPTION);
         }
-        if (cache.containsKey(key)) {
-            SegmentBuffer buffer = cache.get(key);
-            if (!buffer.isInitOk()) {
-                synchronized (buffer) {
-                    if (!buffer.isInitOk()) {
-                        try {
-                            updateSegmentFromDb(key, buffer.getCurrent());
-                            log.info("Init buffer. Update leafkey {} {} from db", key, buffer.getCurrent());
-                            buffer.setInitOk(true);
-                        } catch (Exception e) {
-                            log.warn("Init buffer {} exception", buffer.getCurrent(), e);
-                        }
+        SegmentBuffer buffer = cache.get(key);
+        if (buffer == null) {
+            return new Result(EXCEPTION_ID_KEY_NOT_EXISTS, Status.EXCEPTION);
+        }
+        if (!buffer.isInitOk()) {
+            synchronized (buffer) {
+                if (!buffer.isInitOk()) {
+                    try {
+                        updateSegmentFromDb(key, buffer.getCurrent());
+                        log.info("Init buffer. Update leafkey {} {} from db", key, buffer.getCurrent());
+                        buffer.setInitOk(true);
+                    } catch (Exception e) {
+                        log.warn("Init buffer {} exception", buffer.getCurrent(), e);
                     }
                 }
             }
-            return getIdFromSegmentBuffer(cache.get(key));
         }
-        return new Result(EXCEPTION_ID_KEY_NOT_EXISTS, Status.EXCEPTION);
+        return getIdFromSegmentBuffer(buffer);
     }
 
     public void updateSegmentFromDb(String key, Segment segment) {
