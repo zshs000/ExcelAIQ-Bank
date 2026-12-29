@@ -17,6 +17,9 @@ public @interface ApiOperationLog {
      */
     String description() default "";
 
+    /** 是否记录请求内容；大批量请求可只记录业务摘要。 */
+    boolean recordRequest() default true;
+
     /** 是否记录响应内容；包含令牌等敏感数据的接口应关闭。 */
     boolean recordResponse() default true;
 

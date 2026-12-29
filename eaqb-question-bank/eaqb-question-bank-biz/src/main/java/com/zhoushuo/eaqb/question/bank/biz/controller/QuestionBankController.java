@@ -17,6 +17,7 @@ import com.zhoushuo.eaqb.question.bank.resp.FinishImportBatchResponseDTO;
 import com.zhoushuo.framework.biz.operationlog.aspect.ApiOperationLog;
 import com.zhoushuo.framework.common.response.Response;
 import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,12 +28,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/question")
 @Validated
+@Slf4j
 public class QuestionBankController {
     @Autowired
     private QuestionService questionService;
 
     @PostMapping("/batch-import")
-    @ApiOperationLog(description = "批量导入题目")
+    @ApiOperationLog(description = "批量导入题目", recordRequest = false)
     public Response<BatchImportQuestionResponseDTO> batchImportQuestions(@Valid @RequestBody BatchImportQuestionRequestDTO request) {
         return questionService.batchImportQuestions(request);
 
@@ -57,8 +59,10 @@ public class QuestionBankController {
     }
 
     @PostMapping("/import-batch/append-chunk")
-    @ApiOperationLog(description = "追加题目导入分块")
+    @ApiOperationLog(description = "追加题目导入分块", recordRequest = false)
     public Response<AppendImportChunkResponseDTO> appendImportChunk(@Valid @RequestBody AppendImportChunkRequestDTO request) {
+        log.info("追加题目导入分块 batchId={}, chunkNo={}, rowCount={}",
+                request.getBatchId(), request.getChunkNo(), request.getRowCount());
         return questionService.appendImportChunk(request);
     }
 
