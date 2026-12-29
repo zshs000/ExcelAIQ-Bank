@@ -1,6 +1,5 @@
 package com.zhoushuo.eaqb.excel.parser.biz.service.app;
 
-import com.alibaba.excel.EasyExcel;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.dataobject.ExcelPreUploadRecordDO;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.dataobject.FileInfoDO;
 import com.zhoushuo.eaqb.excel.parser.biz.domain.mapper.ExcelPreUploadRecordDOMapper;
@@ -113,12 +112,7 @@ public class ExcelUploadAppService {
                 throw new BizException(ResponseCodeEnum.FILE_EMPTY_ERROR);
             }
 
-            // 上传校验链路：需要读取表头本身做模板校验，因此不跳过表头，
-            // 交给 validator 自行判断第 1 行是否合法。
-            EasyExcel.read(inputStream, validator)
-                    .sheet()
-                    .headRowNumber(0)
-                    .doRead();
+            validator.validate(inputStream);
             log.info("Excel校验完成, dataRows={}, errorCount={}, durationMs={}",
                     validator.getDataRowCount(), validator.getErrorCount(),
                     (System.nanoTime() - startTime) / 1_000_000);

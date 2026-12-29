@@ -1,10 +1,14 @@
 package com.zhoushuo.eaqb.excel.parser.biz.util;
 
+import com.alibaba.excel.EasyExcel;
 import com.alibaba.excel.context.AnalysisContext;
 import com.alibaba.excel.event.AnalysisEventListener;
+import com.alibaba.excel.metadata.data.ReadCellData;
+import com.alibaba.excel.util.ConverterUtils;
 import org.apache.commons.lang3.StringUtils;
+
+import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -16,88 +20,90 @@ import java.util.Map;
  * 2. 发现单行错误时不中断，持续收集后续行错误，便于一次性反馈。
  * 3. 错误总量设上限，防止超大文件导致错误列表无限膨胀。
  */
-public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, String>> {
+public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, ReadCellData<?>>> {
 
     // 错误明细最大保留条数，超出后使用“已截断”提示替换最后一条。
     private static final int MAX_ERROR_MESSAGES = 200;
-    private final List<String> requiredHeaders = Arrays.asList("题目", "答案", "解析");
+    private static final List<String> REQUIRED_HEADERS = List.of("题目", "答案", "解析");
     private final List<String> errorMessages = new ArrayList<>();
     // 上传模板约定第 1 行必须是表头，不接受前置空行或其他占位内容。
     private boolean headerChecked = false;
-    // 当前处理到的 Excel 行号（从 1 开始）。
-    private int currentRowNum = 0;
     // 不含表头和空行；校验失败的数据行也计入。
     private int dataRowCount = 0;
     private int errorCount = 0;
     // 标记是否已经发生错误截断，避免重复写入截断提示。
     private boolean errorTruncated = false;
 
+    /** 读取第一个工作表，输入流由调用方关闭。 */
+    public void validate(InputStream inputStream) {
+        // 默认监听器会为缺失列补空值。校验只需要实际读取到的单元格。
+        EasyExcel.read(inputStream, this)
+                .useDefaultListener(false)
+                .autoCloseStream(false)
+                .sheet()
+                .headRowNumber(0)
+                .doRead();
+    }
+
     @Override
-    public void invoke(Map<Integer, String> data, AnalysisContext context) {
-        currentRowNum = context.readRowHolder().getRowIndex() + 1;
+    public void invoke(Map<Integer, ReadCellData<?>> data, AnalysisContext context) {
+        int rowIndex = context.readRowHolder().getRowIndex();
+        int rowNum = rowIndex + 1;
+        var converters = context.readSheetHolder().converterMap();
+        String[] requiredCells = new String[REQUIRED_HEADERS.size()];
+        List<Integer> extraColumns = null;
+        int lastColumn = -1;
 
-        // 将Map转换为List（保持列顺序）
-        List<String> rowData = convertMapToOrderedList(data);
+        for (var entry : data.entrySet()) {
+            int column = entry.getKey();
+            lastColumn = Math.max(lastColumn, column);
+            String value = (String) ConverterUtils.convertToJavaObject(
+                    entry.getValue(), null, null, converters, context, rowIndex, column);
+            if (column < requiredCells.length) {
+                requiredCells[column] = value;
+            } else if (StringUtils.isNotBlank(value)) {
+                if (extraColumns == null) {
+                    extraColumns = new ArrayList<>();
+                }
+                extraColumns.add(column);
+            }
+        }
 
-        // 跳过空行
-        if (isBlankRow(rowData)) {
-            // 当前策略：空行不报错，直接忽略。
+        if (extraColumns == null && StringUtils.isAllBlank(requiredCells)) {
             return;
         }
 
         // 第一个被读取到的非空行必须就是第 1 行表头。
         if (!headerChecked) {
-            if (currentRowNum != 1) {
+            if (rowNum != 1) {
                 addError("第1行必须是表头，不允许前置空行或其他内容");
             }
-            checkHeaders(rowData, currentRowNum);
+            checkHeaders(requiredCells, lastColumn, rowNum);
             headerChecked = true;
             return;
         }
 
         // 校验内容行
         dataRowCount++;
-        validateContent(rowData);
-    }
-    /**
-     * 将Map按列顺序转换为List
-     * EasyExcel 在该模式下按列索引返回 Map，这里统一转成顺序数组便于后续规则校验。
-     */
-    private List<String> convertMapToOrderedList(Map<Integer, String> dataMap) {
-        if (dataMap == null || dataMap.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 获取最大列索引
-        int maxColumnIndex = dataMap.keySet().stream()
-                .max(Integer::compareTo)
-                .orElse(-1);
-
-        List<String> result = new ArrayList<>();
-        for (int i = 0; i <= maxColumnIndex; i++) {
-            result.add(dataMap.getOrDefault(i, ""));
-        }
-
-        return result;
+        validateContent(requiredCells, extraColumns, rowNum);
     }
 
     /**
      * 严格检查标题行
      * 约定第 1-3 列必须严格为：题目、答案、解析。
      */
-    private void checkHeaders(List<String> headers, int rowNum) {
-        if (headers == null || headers.size() < 3) {
-            addError(String.format("第%d行: 标题行缺少必要的列，必须是：题目、答案、解析", rowNum));
+    private void checkHeaders(String[] headers, int lastColumn, int rowNum) {
+        if (lastColumn < REQUIRED_HEADERS.size() - 1) {
+            addError("第%d行: 标题行缺少必要的列，必须是：题目、答案、解析", rowNum);
             return;
         }
 
-        for (int i = 0; i < requiredHeaders.size(); i++) {
-            String expected = requiredHeaders.get(i);
-            String actual = i < headers.size() ? headers.get(i) : "";
+        for (int i = 0; i < REQUIRED_HEADERS.size(); i++) {
+            String expected = REQUIRED_HEADERS.get(i);
+            String actual = headers[i];
 
             if (!expected.equals(actual)) {
-                addError(String.format("第%d行第%d列: 标题应该是'%s'，实际是'%s'",
-                        rowNum, i + 1, expected, actual));
+                addError("第%d行第%d列: 标题应该是'%s'，实际是'%s'", rowNum, i + 1, expected, actual);
             }
         }
     }
@@ -110,43 +116,33 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
      * - 有解析时必须有答案；
      * - 不允许出现多余非空列。
      */
-    private void validateContent(List<String> data) {
+    private void validateContent(String[] data, List<Integer> extraColumns, int rowNum) {
+        String question = data[0];
+        String answer = data[1];
+        String analysis = data[2];
+
         // 题目列不能为空
-        if (data.size() < 1 || StringUtils.isBlank(data.get(0))) {
-            addError(String.format("第%d行第1列: 题目不能为空", currentRowNum));
+        if (StringUtils.isBlank(question)) {
+            addError("第%d行第1列: 题目不能为空", rowNum);
         } else {
-            // 检查题目中不能有空格
-            checkNoSpaces(data.get(0), currentRowNum, 1, "题目");
+            checkNoSpaces(question, rowNum, 1, "题目");
         }
 
-        // 检查答案列的空格
-        if (data.size() > 1 && StringUtils.isNotBlank(data.get(1))) {
-            checkNoSpaces(data.get(1), currentRowNum, 2, "答案");
+        if (StringUtils.isNotBlank(answer)) {
+            checkNoSpaces(answer, rowNum, 2, "答案");
         }
 
-        // 检查解析列的空格和依赖关系
-        if (data.size() > 2) {
-            String answer = data.size() > 1 ? data.get(1) : "";
-            String analysis = data.get(2);
-
-            // 有解析时必须要有答案
-            if (StringUtils.isNotBlank(analysis) && StringUtils.isBlank(answer)) {
-                addError(String.format("第%d行: 有解析时必须要有答案", currentRowNum));
+        if (StringUtils.isNotBlank(analysis)) {
+            if (StringUtils.isBlank(answer)) {
+                addError("第%d行: 有解析时必须要有答案", rowNum);
             }
-
-            // 检查解析中的空格
-            if (StringUtils.isNotBlank(analysis)) {
-                checkNoSpaces(analysis, currentRowNum, 3, "解析");
-            }
+            checkNoSpaces(analysis, rowNum, 3, "解析");
         }
 
-        // 检查是否有超出预期列数的数据
-        if (data.size() > 3) {
-            for (int i = 3; i < data.size(); i++) {
-                if (StringUtils.isNotBlank(data.get(i))) {
-                    addError(String.format("第%d行第%d列: 发现额外数据，请删除多余列",
-                            currentRowNum, i + 1));
-                }
+        if (extraColumns != null) {
+            extraColumns.sort(Integer::compareTo);
+            for (int column : extraColumns) {
+                addError("第%d行第%d列: 发现额外数据，请删除多余列", rowNum, column + 1);
             }
         }
     }
@@ -156,22 +152,8 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
      */
     private void checkNoSpaces(String content, int rowNum, int colNum, String fieldName) {
         if (content.contains(" ")) {
-            addError(String.format("第%d行第%d列(%s): 不能包含空格",
-                    rowNum, colNum, fieldName));
+            addError("第%d行第%d列(%s): 不能包含空格", rowNum, colNum, fieldName);
         }
-    }
-
-    /**
-     * 判断是否空行（全部单元格都为空）
-     */
-    private boolean isBlankRow(List<String> data) {
-        if (data == null || data.isEmpty()) return true;
-        for (String cell : data) {
-            if (StringUtils.isNotBlank(cell)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     @Override
@@ -188,10 +170,10 @@ public class ExcelTemplateValidator extends AnalysisEventListener<Map<Integer, S
      * 统一错误收集入口：错误条数最多保留 MAX_ERROR_MESSAGES 条。
      * 超过上限时，将最后一条替换为“已截断”提示，避免错误明细无限膨胀。
      */
-    private void addError(String message) {
+    private void addError(String message, Object... args) {
         errorCount++;
-        if (!errorTruncated && errorMessages.size() < MAX_ERROR_MESSAGES) {
-            errorMessages.add(message);
+        if (errorMessages.size() < MAX_ERROR_MESSAGES) {
+            errorMessages.add(args.length == 0 ? message : String.format(message, args));
             return;
         }
         if (!errorTruncated) {
