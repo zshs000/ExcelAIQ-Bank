@@ -30,6 +30,16 @@
 
 
   </select>
+  <select id="selectEnabledKeysByUserId" resultType="java.lang.String">
+    select r.role_key
+    from t_user_role_rel ur
+    join t_role r on r.id = ur.role_id
+    where ur.user_id = #{userId}
+      and ur.is_deleted = 0
+      and r.status = 0
+      and r.is_deleted = 0
+    order by r.id
+  </select>
   <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
     delete from t_role
     where id = #{id,jdbcType=BIGINT}

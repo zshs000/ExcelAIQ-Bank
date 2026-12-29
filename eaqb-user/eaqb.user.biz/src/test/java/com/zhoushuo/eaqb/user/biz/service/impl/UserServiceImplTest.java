@@ -1,8 +1,6 @@
 package com.zhoushuo.eaqb.user.biz.service.impl;
 
 import com.zhoushuo.eaqb.user.biz.constant.RedisKeyConstants;
-import com.zhoushuo.eaqb.user.biz.constant.RoleConstants;
-import com.zhoushuo.eaqb.user.biz.domain.dataobject.RoleDO;
 import com.zhoushuo.eaqb.user.biz.domain.dataobject.UserDO;
 import com.zhoushuo.eaqb.user.biz.domain.mapper.RoleDOMapper;
 import com.zhoushuo.eaqb.user.biz.domain.mapper.UserDOMapper;
@@ -25,18 +23,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -63,6 +67,8 @@ class UserServiceImplTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private ValueOperations<String, Object> valueOperations;
+    @Spy
+    private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
     @InjectMocks
     private UserServiceImpl userService;
@@ -75,19 +81,19 @@ class UserServiceImplTest {
         existingUser.setId(1001L);
 
         when(userDOMapper.selectByPhone("13800138000")).thenReturn(existingUser);
+        when(redisTemplate.hasKey(RedisKeyConstants.buildUserRoleKey(1001L))).thenReturn(true);
 
         Response<Long> response = userService.register(request);
 
         assertEquals(1001L, response.getData());
         verify(userDOMapper, never()).insert(any());
+        verifyNoInteractions(roleDOMapper, distributedIdGeneratorRpcService);
     }
 
     @Test
     void register_deletedUser_shouldCreateNewUserInsteadOfReusingDeletedId() {
         RegisterUserReqDTO request = new RegisterUserReqDTO();
         request.setPhone("13800138003");
-        RoleDO roleDO = new RoleDO();
-        roleDO.setRoleKey("common_user");
         UserDO deletedUser = UserDO.builder()
                 .id(3999L)
                 .isDeleted(DeletedEnum.YES.getValue())
@@ -96,7 +102,7 @@ class UserServiceImplTest {
         when(userDOMapper.selectByPhone("13800138003")).thenReturn(deletedUser);
         when(distributedIdGeneratorRpcService.getEaqbId()).thenReturn("10003");
         when(distributedIdGeneratorRpcService.getUserId()).thenReturn("4004");
-        when(roleDOMapper.selectByPrimaryKey(RoleConstants.COMMON_USER_ROLE_ID)).thenReturn(roleDO);
+        when(roleDOMapper.selectEnabledKeysByUserId(4004L)).thenReturn(List.of("common_user"));
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         Response<Long> response = userService.register(request);
@@ -129,13 +135,10 @@ class UserServiceImplTest {
     void register_newUser_shouldPersistEmptyPassword() {
         RegisterUserReqDTO request = new RegisterUserReqDTO();
         request.setPhone("13800138002");
-        RoleDO roleDO = new RoleDO();
-        roleDO.setRoleKey("common_user");
-
         when(userDOMapper.selectByPhone("13800138002")).thenReturn(null);
         when(distributedIdGeneratorRpcService.getEaqbId()).thenReturn("10001");
         when(distributedIdGeneratorRpcService.getUserId()).thenReturn("3003");
-        when(roleDOMapper.selectByPrimaryKey(RoleConstants.COMMON_USER_ROLE_ID)).thenReturn(roleDO);
+        when(roleDOMapper.selectEnabledKeysByUserId(3003L)).thenReturn(List.of("common_user"));
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         Response<Long> response = userService.register(request);

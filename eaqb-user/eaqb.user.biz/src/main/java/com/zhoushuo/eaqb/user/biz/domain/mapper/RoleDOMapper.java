@@ -3,6 +3,7 @@ package com.zhoushuo.eaqb.user.biz.domain.mapper;
 
 
 import com.zhoushuo.eaqb.user.biz.domain.dataobject.RoleDO;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -20,4 +21,6 @@ public interface RoleDOMapper {
     int updateByPrimaryKey(RoleDO record);
 
     List<RoleDO> selectEnabledList();
+
+    List<String> selectEnabledKeysByUserId(@Param("userId") Long userId);
 }

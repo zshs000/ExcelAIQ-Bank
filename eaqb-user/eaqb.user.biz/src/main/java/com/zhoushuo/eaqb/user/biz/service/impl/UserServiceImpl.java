@@ -6,7 +6,6 @@ import com.zhoushuo.eaqb.user.dto.req.FindUserByPhoneReqDTO;
 import com.zhoushuo.eaqb.user.dto.req.RegisterUserReqDTO;
 import com.zhoushuo.eaqb.user.biz.constant.RedisKeyConstants;
 import com.zhoushuo.eaqb.user.biz.constant.RoleConstants;
-import com.zhoushuo.eaqb.user.biz.domain.dataobject.RoleDO;
 import com.zhoushuo.eaqb.user.biz.domain.dataobject.UserDO;
 import com.zhoushuo.eaqb.user.biz.domain.dataobject.UserRoleDO;
 import com.zhoushuo.eaqb.user.biz.domain.mapper.RoleDOMapper;
@@ -37,12 +36,11 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -60,6 +58,8 @@ public class UserServiceImpl implements UserService {
     private RoleDOMapper roleDOMapper;
     @Resource
     private RedisTemplate<String, Object> redisTemplate;
+    @Resource
+    private TransactionTemplate transactionTemplate;
 
     @Resource
     private DistributedIdGeneratorRpcService distributedIdGeneratorRpcService;
@@ -165,32 +165,40 @@ public class UserServiceImpl implements UserService {
      * @return
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Response<Long> register(RegisterUserReqDTO registerUserReqDTO) {
         String phone = registerUserReqDTO.getPhone();
-
-        // 先判断该手机号是否已被注册
         UserDO existingUser = activeUserOrNull(userDOMapper.selectByPhone(phone));
-
-        log.info("==> 用户是否注册, phone: {}, userDO: {}", phone, JsonUtils.toJsonString(existingUser));
-
-        // 验证码登录走“注册/登录合一”语义：
-        // 老用户不重复创建，直接返回已有 userId；新用户才继续执行创建流程。
-        if (Objects.nonNull(existingUser)) {
-            return Response.success(existingUser.getId());
+        if (existingUser != null) {
+            return reuseUser(existingUser.getId());
         }
 
+        String eaqbId = distributedIdGeneratorRpcService.getEaqbId();
+        Long userId = Long.valueOf(distributedIdGeneratorRpcService.getUserId());
+        List<String> roles;
         try {
-            return Response.success(createUser(phone));
+            roles = transactionTemplate.execute(status -> createUser(phone, eaqbId, userId));
         } catch (DuplicateKeyException ex) {
-            // 手机号唯一约束是最后一道兜底。若并发下已有请求抢先创建成功，这里回查并复用已有用户。
-            log.warn("==> 用户注册命中唯一约束，回查已有用户, phone: {}", phone, ex);
+            // 等本次写入回滚后再查，避免读到本事务尚未绑定角色的用户。
             UserDO concurrentCreatedUser = activeUserOrNull(userDOMapper.selectByPhone(phone));
-            if (Objects.nonNull(concurrentCreatedUser)) {
-                return Response.success(concurrentCreatedUser.getId());
+            if (concurrentCreatedUser == null) {
+                throw ex;
             }
-            throw ex;
+            return reuseUser(concurrentCreatedUser.getId());
         }
+        redisTemplate.opsForValue().set(RedisKeyConstants.buildUserRoleKey(userId), JsonUtils.toJsonString(roles));
+        return Response.success(userId);
+    }
+
+    private Response<Long> reuseUser(Long userId) {
+        // 注册提交后如果 Redis 写入失败，重试时从已提交的关联表恢复角色。
+        String key = RedisKeyConstants.buildUserRoleKey(userId);
+        if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+            List<String> roles = roleDOMapper.selectEnabledKeysByUserId(userId);
+            if (!roles.isEmpty()) {
+                redisTemplate.opsForValue().setIfAbsent(key, JsonUtils.toJsonString(roles));
+            }
+        }
+        return Response.success(userId);
     }
 
     /**
@@ -291,18 +299,11 @@ public class UserServiceImpl implements UserService {
         return Response.success(users);
     }
 
-    private Long createUser(String phone) {
-        // RPC: 调用分布式 ID 生成服务生成题库系统 ID
-        String eaqbId = distributedIdGeneratorRpcService.getEaqbId();
-
-        // RPC: 调用分布式 ID 生成服务生成用户 ID
-        String userIdStr = distributedIdGeneratorRpcService.getUserId();
-        Long userId = Long.valueOf(userIdStr);
-
+    private List<String> createUser(String phone, String eaqbId, Long userId) {
         UserDO userDO = UserDO.builder()
                 .id(userId)
                 .phone(phone)
-                .eaqbId(String.valueOf(eaqbId))
+                .eaqbId(eaqbId)
                 // 验证码登录自动注册的新用户默认不初始化密码，避免产生可枚举的默认口令。
                 .password(StringUtils.EMPTY)
                 .nickname("题库系统" + eaqbId)
@@ -322,14 +323,11 @@ public class UserServiceImpl implements UserService {
                 .build();
         userRoleDOMapper.insert(userRoleDO);
 
-        RoleDO roleDO = roleDOMapper.selectByPrimaryKey(RoleConstants.COMMON_USER_ROLE_ID);
-        List<String> roles = new ArrayList<>(1);
-        roles.add(roleDO.getRoleKey());
-
-        String userRolesKey = RedisKeyConstants.buildUserRoleKey(userId);
-        redisTemplate.opsForValue().set(userRolesKey, JsonUtils.toJsonString(roles));
-
-        return userId;
+        List<String> roles = roleDOMapper.selectEnabledKeysByUserId(userId);
+        if (roles.isEmpty()) {
+            throw new IllegalStateException("新用户的默认角色不可用，userId=" + userId);
+        }
+        return roles;
     }
 
     private UserDO getActiveUserById(Long userId) {
