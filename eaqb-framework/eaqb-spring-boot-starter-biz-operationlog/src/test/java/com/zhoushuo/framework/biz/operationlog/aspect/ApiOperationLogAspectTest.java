@@ -72,6 +72,20 @@ class ApiOperationLogAspectTest {
         }
 
         @Test
+        void maskCredentialResponse() throws Exception {
+            String result = mask(Map.of("data", Map.of("id", 8, "passwordHash", "fake-hash")));
+            JsonNode data = MAPPER.readTree(result).get("data");
+            assertEquals("****", data.get("passwordHash").asText());
+            assertEquals(8, data.get("id").asInt());
+            assertFalse(result.contains("fake-hash"));
+        }
+
+        @Test
+        void brokenJsonShouldNotFallBackToRawCredentials() throws Exception {
+            assertEquals("\"[已省略]\"", maskJson("{\"passwordHash\":\"fake-hash\""));
+        }
+
+        @Test
         @DisplayName("code 验证码脱敏")
         void maskCode() throws Exception {
             String result = maskJson("{\"code\":\"5678\"}");

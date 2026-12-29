@@ -29,7 +29,7 @@ public class ApiOperationLogAspect {
      * 需要脱敏的 JSON 字段名集合。
      */
     private static final Set<String> SENSITIVE_FIELDS = Set.of(
-            "password", "code", "oldPassword", "newPassword", "pwd", "secret", "token", "verificationCode"
+            "password", "passwordHash", "code", "oldPassword", "newPassword", "pwd", "secret", "token", "verificationCode"
     );
 
     /** 以自定义 @ApiOperationLog 注解为切点，凡是添加 @ApiOperationLog 的方法，都会执行环绕中的代码 */
@@ -126,8 +126,9 @@ public class ApiOperationLogAspect {
             maskNode(root);
             return MAPPER.writeValueAsString(root);
         } catch (Exception e) {
-            // 解析失败（非标准 JSON）时降级返回原字符串
-            return json;
+            // 解析异常的消息也可能带有原始内容，只记录异常类型。
+            log.warn("操作日志脱敏失败，省略内容，异常类型={}", e.getClass().getSimpleName());
+            return "\"[已省略]\"";
         }
     }
 
