@@ -11,7 +11,6 @@ import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionProcessTaskStatusEnum;
 import com.zhoushuo.eaqb.question.bank.biz.enums.QuestionStatusActionEnum;
 import com.zhoushuo.eaqb.question.bank.biz.model.QuestionMessage;
-import com.zhoushuo.eaqb.question.bank.biz.rpc.DistributedIdGeneratorRpcService;
 import com.zhoushuo.eaqb.question.bank.biz.service.QuestionDispatchService;
 import com.zhoushuo.eaqb.question.bank.biz.state.QuestionStatusStateMachine;
 import lombok.extern.slf4j.Slf4j;
@@ -43,9 +42,6 @@ public class QuestionDispatchServiceImpl implements QuestionDispatchService {
     @Autowired
     private QuestionOutboxEventDOMapper questionOutboxEventDOMapper;
 
-    @Autowired
-    private DistributedIdGeneratorRpcService distributedIdGeneratorRpcService;
-
     @Autowired(required = false)
     private RocketMQTemplate rocketMQTemplate;
 
@@ -60,7 +56,7 @@ public class QuestionDispatchServiceImpl implements QuestionDispatchService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Long prepareQuestionDispatch(QuestionDO question, String mode) {
+    public Long prepareQuestionDispatch(QuestionDO question, String mode, long taskId, long eventId) {
         if (question == null || question.getId() == null || StringUtils.isBlank(mode)) {
             return null;
         }
@@ -78,8 +74,6 @@ public class QuestionDispatchServiceImpl implements QuestionDispatchService {
             return null;
         }
 
-        Long taskId = Long.valueOf(distributedIdGeneratorRpcService.nextQuestionBankEntityId());
-        Long eventId = Long.valueOf(distributedIdGeneratorRpcService.nextQuestionBankEntityId());
         LocalDateTime now = LocalDateTime.now();
 
         QuestionProcessTaskDO task = QuestionProcessTaskDO.builder()
@@ -93,7 +87,9 @@ public class QuestionDispatchServiceImpl implements QuestionDispatchService {
                 .createdTime(now)
                 .updatedTime(now)
                 .build();
-        questionProcessTaskDOMapper.insert(task);
+        if (questionProcessTaskDOMapper.insert(task) != 1) {
+            throw new IllegalStateException("派发任务写入失败，taskId=" + taskId);
+        }
 
         QuestionOutboxEventDO event = QuestionOutboxEventDO.builder()
                 .id(eventId)
@@ -106,7 +102,9 @@ public class QuestionDispatchServiceImpl implements QuestionDispatchService {
                 .createdTime(now)
                 .updatedTime(now)
                 .build();
-        questionOutboxEventDOMapper.insert(event);
+        if (questionOutboxEventDOMapper.insert(event) != 1) {
+            throw new IllegalStateException("派发 outbox 事件写入失败，eventId=" + eventId);
+        }
         return taskId;
     }
 

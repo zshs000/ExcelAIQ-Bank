@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,6 +42,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -801,16 +803,94 @@ class QuestionServiceImplTest {
         when(questionDOMapper.selectBatchByIds(List.of(1L))).thenReturn(List.of(
                 QuestionDO.builder().id(1L).content("线程和进程区别").createdBy(123L).processStatus("WAITING").build()
         ));
-        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"))).thenReturn(7001L);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(7001L, 8001L));
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7001L), eq(8001L))).thenReturn(7001L);
 
         // When: 发送到队列（mode 为空）。
         Response<?> response = questionService.sendQuestionsToQueue(List.of(1L), null);
 
         // Then: 返回成功，且只做异步派发准备，不在主链路同步发 MQ。
         assertTrue(response.isSuccess());
-        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"));
+        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7001L), eq(8001L));
         verify(questionDispatchService, never()).dispatchTask(anyLong(), any(QuestionDO.class));
         verifyNoInteractions(rocketMQTemplate);
+    }
+
+    @Test
+    void sendQuestionsToQueue_shouldAllocateIdsInBatchesForEligibleQuestionsOnly() {
+        LoginUserContextHolder.setUserId(123L);
+        List<Long> questionIds = List.of(1L, 2L, 3L, 4L);
+        QuestionDO first = QuestionDO.builder().id(1L).createdBy(123L).processStatus("WAITING").build();
+        QuestionDO second = QuestionDO.builder().id(2L).createdBy(123L).processStatus("WAITING").build();
+        when(questionDOMapper.selectBatchByIds(questionIds)).thenReturn(List.of(
+                first, second,
+                QuestionDO.builder().id(3L).createdBy(123L).processStatus("WAITING").answer("A").build(),
+                QuestionDO.builder().id(4L).createdBy(456L).processStatus("WAITING").build()
+        ));
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(4))
+                .thenReturn(List.of(8001L, 9001L, 8002L, 9002L));
+        when(questionDispatchService.prepareQuestionDispatch(first, "GENERATE", 8001L, 9001L))
+                .thenReturn(8001L);
+        when(questionDispatchService.prepareQuestionDispatch(second, "GENERATE", 8002L, 9002L))
+                .thenReturn(null);
+
+        Response<?> response = questionService.sendQuestionsToQueue(questionIds, "GENERATE");
+
+        assertTrue(response.isSuccess());
+        SendToQueueResultVO result = assertInstanceOf(SendToQueueResultVO.class, response.getData());
+        assertEquals(1, result.getEligibleCount());
+        assertEquals(3, result.getSkippedCount());
+        InOrder calls = inOrder(distributedIdGeneratorRpcService, questionDispatchService);
+        calls.verify(distributedIdGeneratorRpcService).nextQuestionBankEntityIds(4);
+        calls.verify(questionDispatchService).prepareQuestionDispatch(first, "GENERATE", 8001L, 9001L);
+        calls.verify(questionDispatchService).prepareQuestionDispatch(second, "GENERATE", 8002L, 9002L);
+        verifyNoMoreInteractions(distributedIdGeneratorRpcService, questionDispatchService);
+    }
+
+    @Test
+    void sendQuestionsToQueue_idAllocationFailure_shouldKeepIdServiceErrorAndSkipWrites() {
+        LoginUserContextHolder.setUserId(123L);
+        List<Long> questionIds = List.of(1L);
+        when(questionDOMapper.selectBatchByIds(questionIds)).thenReturn(List.of(
+                QuestionDO.builder().id(1L).createdBy(123L).processStatus("WAITING").build()
+        ));
+        BizException failure = new BizException(ResponseCodeEnum.ID_GENERATE_FAILED);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenThrow(failure);
+
+        BizException actual = assertThrows(BizException.class,
+                () -> questionService.sendQuestionsToQueue(questionIds, "GENERATE"));
+
+        assertSame(failure, actual);
+        verifyNoInteractions(questionDispatchService);
+    }
+
+    @Test
+    void sendQuestionsToQueue_laterAllocationFailure_shouldKeepAlreadyPreparedQuestions() {
+        LoginUserContextHolder.setUserId(123L);
+        List<Long> questionIds = LongStream.rangeClosed(1, 501).boxed().toList();
+        List<QuestionDO> questions = questionIds.stream()
+                .map(id -> QuestionDO.builder().id(id).createdBy(123L).processStatus("WAITING").build())
+                .toList();
+        when(questionDOMapper.selectBatchByIds(questionIds)).thenReturn(questions);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(1000))
+                .thenReturn(LongStream.rangeClosed(8001, 9000).boxed().toList());
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"), anyLong(), anyLong()))
+                .thenAnswer(call -> call.getArgument(2));
+        BizException failure = new BizException(ResponseCodeEnum.ID_GENERATE_FAILED);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenAnswer(call -> {
+            verify(questionDispatchService, times(500))
+                    .prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"), anyLong(), anyLong());
+            throw failure;
+        });
+
+        assertSame(failure, assertThrows(BizException.class,
+                () -> questionService.sendQuestionsToQueue(questionIds, "GENERATE")));
+        verify(distributedIdGeneratorRpcService).nextQuestionBankEntityIds(1000);
+        verify(distributedIdGeneratorRpcService).nextQuestionBankEntityIds(2);
+        verify(questionDispatchService, never())
+                .prepareQuestionDispatch(eq(questions.get(500)), eq("GENERATE"), anyLong(), anyLong());
     }
 
     @Test
@@ -834,7 +914,9 @@ class QuestionServiceImplTest {
                 QuestionDO.builder().id(1L).content("无答案题").answer(null).createdBy(123L).processStatus("WAITING").build(),
                 QuestionDO.builder().id(2L).content("有答案题").answer("A").createdBy(123L).processStatus("WAITING").build()
         ));
-        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"))).thenReturn(7002L);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(7002L, 8002L));
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7002L), eq(8002L))).thenReturn(7002L);
 
         // When: GENERATE 模式发送。
         Response<?> response = questionService.sendQuestionsToQueue(List.of(1L, 2L), "GENERATE");
@@ -852,7 +934,8 @@ class QuestionServiceImplTest {
         assertEquals(1, result.getSkippedHasAnswerCount());
         assertEquals(0, result.getSkippedNoAnswerCount());
         assertEquals("题目已提交异步处理 1 条，正在后台处理中", result.getMessage());
-        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"));
+        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7002L), eq(8002L));
         verify(questionDispatchService, never()).dispatchTask(anyLong(), any(QuestionDO.class));
         verifyNoInteractions(rocketMQTemplate);
     }
@@ -890,7 +973,9 @@ class QuestionServiceImplTest {
                 QuestionDO.builder().id(21L).content("无答案题").answer(null).createdBy(123L).processStatus("WAITING").build(),
                 QuestionDO.builder().id(22L).content("有答案题").answer("C").createdBy(123L).processStatus("WAITING").build()
         ));
-        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"))).thenReturn(7003L);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(7003L, 8003L));
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"),
+                eq(7003L), eq(8003L))).thenReturn(7003L);
 
         // When: VALIDATE 模式发送。
         Response<?> response = questionService.sendQuestionsToQueue(List.of(21L, 22L), "VALIDATE");
@@ -906,7 +991,8 @@ class QuestionServiceImplTest {
         assertEquals(0, result.getSkippedHasAnswerCount());
         assertEquals(1, result.getSkippedNoAnswerCount());
         assertEquals("题目已提交异步处理 1 条，正在后台处理中", result.getMessage());
-        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"));
+        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"),
+                eq(7003L), eq(8003L));
         verify(questionDispatchService, never()).dispatchTask(anyLong(), any(QuestionDO.class));
         verifyNoInteractions(rocketMQTemplate);
     }
@@ -918,7 +1004,9 @@ class QuestionServiceImplTest {
         when(questionDOMapper.selectBatchByIds(List.of(23L))).thenReturn(List.of(
                 QuestionDO.builder().id(23L).content("已完成题").answer("正确答案").createdBy(123L).processStatus("COMPLETED").build()
         ));
-        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"))).thenReturn(7004L);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(7004L, 8004L));
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"),
+                eq(7004L), eq(8004L))).thenReturn(7004L);
 
         // When
         Response<?> response = questionService.sendQuestionsToQueue(List.of(23L), "VALIDATE");
@@ -931,7 +1019,8 @@ class QuestionServiceImplTest {
         assertEquals(1, result.getEligibleCount());
         assertEquals(0, result.getSentCount());
         assertEquals("题目已提交异步处理 1 条，正在后台处理中", result.getMessage());
-        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"));
+        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("VALIDATE"),
+                eq(7004L), eq(8004L));
     }
 
     @Test
@@ -1063,7 +1152,9 @@ class QuestionServiceImplTest {
         when(questionDOMapper.selectBatchByIds(List.of(301L))).thenReturn(List.of(
                 QuestionDO.builder().id(301L).content("失败补偿题").answer(null).createdBy(123L).processStatus("WAITING").build()
         ));
-        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"))).thenReturn(7301L);
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(7301L, 8301L));
+        when(questionDispatchService.prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7301L), eq(8301L))).thenReturn(7301L);
 
         // When
         Response<?> response = questionService.sendQuestionsToQueue(List.of(301L), "GENERATE");
@@ -1075,7 +1166,8 @@ class QuestionServiceImplTest {
         assertEquals(1, result.getEligibleCount());
         assertEquals(0, result.getSentCount());
         assertEquals("题目已提交异步处理 1 条，正在后台处理中", result.getMessage());
-        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"));
+        verify(questionDispatchService).prepareQuestionDispatch(any(QuestionDO.class), eq("GENERATE"),
+                eq(7301L), eq(8301L));
         verify(questionDispatchService, never()).dispatchTask(anyLong(), any(QuestionDO.class));
         verifyNoInteractions(rocketMQTemplate);
     }

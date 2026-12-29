@@ -7,7 +7,6 @@ import com.zhoushuo.eaqb.question.bank.biz.domain.mapper.QuestionDOMapper;
 import com.zhoushuo.eaqb.question.bank.biz.domain.mapper.QuestionOutboxEventDOMapper;
 import com.zhoushuo.eaqb.question.bank.biz.domain.mapper.QuestionProcessTaskDOMapper;
 import com.zhoushuo.eaqb.question.bank.biz.model.QuestionMessage;
-import com.zhoushuo.eaqb.question.bank.biz.rpc.DistributedIdGeneratorRpcService;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.apache.rocketmq.spring.support.RocketMQHeaders;
 import org.junit.jupiter.api.Test;
@@ -44,9 +43,6 @@ class QuestionDispatchServiceImplTest {
     private QuestionOutboxEventDOMapper questionOutboxEventDOMapper;
 
     @Mock
-    private DistributedIdGeneratorRpcService distributedIdGeneratorRpcService;
-
-    @Mock
     private RocketMQTemplate rocketMQTemplate;
 
     @InjectMocks
@@ -64,11 +60,10 @@ class QuestionDispatchServiceImplTest {
 
         when(questionDOMapper.transitStatus(1001L, "WAITING", "DISPATCHING")).thenReturn(1);
         when(questionProcessTaskDOMapper.selectActiveTaskByQuestionId(1001L)).thenReturn(null);
-        when(distributedIdGeneratorRpcService.nextQuestionBankEntityId()).thenReturn("8001", "9001");
         when(questionProcessTaskDOMapper.insert(any(QuestionProcessTaskDO.class))).thenReturn(1);
         when(questionOutboxEventDOMapper.insert(any(QuestionOutboxEventDO.class))).thenReturn(1);
 
-        Long taskId = questionDispatchService.prepareQuestionDispatch(question, "GENERATE");
+        Long taskId = questionDispatchService.prepareQuestionDispatch(question, "GENERATE", 8001L, 9001L);
 
         assertEquals(8001L, taskId);
 
@@ -92,6 +87,30 @@ class QuestionDispatchServiceImplTest {
     }
 
     @Test
+    void prepareQuestionDispatch_whenTaskAlreadyExists_shouldSkipWithoutChangingQuestion() {
+        QuestionDO question = QuestionDO.builder().id(1001L).processStatus("WAITING").build();
+        when(questionProcessTaskDOMapper.selectActiveTaskByQuestionId(1001L))
+                .thenReturn(QuestionProcessTaskDO.builder().id(8000L).build());
+
+        assertNull(questionDispatchService.prepareQuestionDispatch(question, "GENERATE", 8001L, 9001L));
+
+        verify(questionDOMapper, never()).transitStatus(1001L, "WAITING", "DISPATCHING");
+        verify(questionProcessTaskDOMapper, never()).insert(any(QuestionProcessTaskDO.class));
+        verify(questionOutboxEventDOMapper, never()).insert(any(QuestionOutboxEventDO.class));
+    }
+
+    @Test
+    void prepareQuestionDispatch_whenStatusChanged_shouldDiscardIdsWithoutInsertingTaskOrOutbox() {
+        QuestionDO question = QuestionDO.builder().id(1001L).processStatus("WAITING").build();
+        when(questionDOMapper.transitStatus(1001L, "WAITING", "DISPATCHING")).thenReturn(0);
+
+        assertNull(questionDispatchService.prepareQuestionDispatch(question, "GENERATE", 8001L, 9001L));
+
+        verify(questionProcessTaskDOMapper, never()).insert(any(QuestionProcessTaskDO.class));
+        verify(questionOutboxEventDOMapper, never()).insert(any(QuestionOutboxEventDO.class));
+    }
+
+    @Test
     void prepareQuestionDispatch_validateFromCompleted_shouldCreateTaskAndOutbox() {
         QuestionDO question = QuestionDO.builder()
                 .id(1006L)
@@ -103,11 +122,10 @@ class QuestionDispatchServiceImplTest {
 
         when(questionDOMapper.transitStatus(1006L, "COMPLETED", "DISPATCHING")).thenReturn(1);
         when(questionProcessTaskDOMapper.selectActiveTaskByQuestionId(1006L)).thenReturn(null);
-        when(distributedIdGeneratorRpcService.nextQuestionBankEntityId()).thenReturn("8006", "9006");
         when(questionProcessTaskDOMapper.insert(any(QuestionProcessTaskDO.class))).thenReturn(1);
         when(questionOutboxEventDOMapper.insert(any(QuestionOutboxEventDO.class))).thenReturn(1);
 
-        Long taskId = questionDispatchService.prepareQuestionDispatch(question, "VALIDATE");
+        Long taskId = questionDispatchService.prepareQuestionDispatch(question, "VALIDATE", 8006L, 9006L);
 
         assertEquals(8006L, taskId);
 

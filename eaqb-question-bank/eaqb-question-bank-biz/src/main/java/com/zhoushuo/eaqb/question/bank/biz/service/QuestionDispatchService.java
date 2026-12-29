@@ -16,7 +16,7 @@ import com.zhoushuo.eaqb.question.bank.biz.domain.dataobject.QuestionDO;
 public interface QuestionDispatchService {
 
     /**
-     * 为一次题目派发创建任务快照，并完成派发前的本地落库准备。
+     * 使用预分配的 taskId 和 eventId 创建任务及 outbox 事件，并在同一事务中推进题目状态。
      *
      * <p>成功时返回 taskId，表示该题目已经成功进入异步派发链路：</p>
      * <p>1. 题目状态已推进到 DISPATCHING；</p>
@@ -25,7 +25,7 @@ public interface QuestionDispatchService {
      *
      * <p>注意：这里不直接发 MQ。返回 taskId 只代表“准备成功”，不代表“消息已发送成功”。</p>
      */
-    Long prepareQuestionDispatch(QuestionDO question, String mode);
+    Long prepareQuestionDispatch(QuestionDO question, String mode, long taskId, long eventId);
 
     /**
      * 执行单个派发任务，把题目真正投递到异步处理链路。

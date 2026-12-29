@@ -36,6 +36,8 @@ import java.util.stream.Collectors;
 public class QuestionDispatchAppService {
 
     private static final String REVIEW_STATUS_PENDING = "PENDING";
+    // 每题分配两个 ID，单次取号保持在导入流程已使用的 1000 个 ID 以内。
+    private static final int DISPATCH_ID_BATCH_QUESTIONS = 500;
 
     @Autowired
     private QuestionDOMapper questionDOMapper;
@@ -166,18 +168,8 @@ public class QuestionDispatchAppService {
                         "当前环境未启用 QuestionDispatchService，请先配置可靠派发链路后再发送");
             }
 
-            int preparedCount = 0;
-            for (QuestionDO question : questionsToSend) {
-                Long taskId = questionDispatchService.prepareQuestionDispatch(question, normalizedMode);
-                if (taskId != null) {
-                    preparedCount++;
-                    continue;
-                }
-                skippedStatusCount++;
-                skippedCount++;
-                log.warn("题目在准备派发时被跳过，questionId={}, currentStatus={}",
-                        question.getId(), question.getProcessStatus());
-            }
+            int preparedCount = prepareQuestionDispatches(questionsToSend, normalizedMode);
+            skippedCount += questionsToSend.size() - preparedCount;
 
             if (preparedCount == 0) {
                 return Response.success(buildSendResult(normalizedMode, questionIds.size(), questions.size(),
@@ -188,10 +180,32 @@ public class QuestionDispatchAppService {
             String dispatchMessage = String.format("题目已提交异步处理 %d 条，正在后台处理中", preparedCount);
             return Response.success(buildSendResult(normalizedMode, questionIds.size(), questions.size(),
                     preparedCount, 0, skippedCount, skippedHasAnswerCount, skippedNoAnswerCount, dispatchMessage));
+        } catch (BizException e) {
+            throw e;
         } catch (Exception e) {
             log.error("批量发送题目到消息队列失败", e);
             throw new BizException(ResponseCodeEnum.QUESTION_SEND_FAILED);
         }
+    }
+
+    private int prepareQuestionDispatches(List<QuestionDO> questions, String mode) {
+        int preparedCount = 0;
+        for (int from = 0; from < questions.size(); ) {
+            int count = Math.min(DISPATCH_ID_BATCH_QUESTIONS, questions.size() - from);
+            List<Long> ids = distributedIdGeneratorRpcService.nextQuestionBankEntityIds(count * 2);
+            for (int i = 0; i < count; i++) {
+                QuestionDO question = questions.get(from + i);
+                if (questionDispatchService.prepareQuestionDispatch(
+                        question, mode, ids.get(i * 2), ids.get(i * 2 + 1)) != null) {
+                    preparedCount++;
+                } else {
+                    log.warn("题目在准备派发时被跳过，questionId={}, currentStatus={}",
+                            question.getId(), question.getProcessStatus());
+                }
+            }
+            from += count;
+        }
+        return preparedCount;
     }
 
     /**
