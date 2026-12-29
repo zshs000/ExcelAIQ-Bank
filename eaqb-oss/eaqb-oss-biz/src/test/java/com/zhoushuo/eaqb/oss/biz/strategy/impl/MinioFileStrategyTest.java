@@ -9,16 +9,22 @@ import io.minio.PutObjectArgs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,6 +37,47 @@ class MinioFileStrategyTest {
     @AfterEach
     void tearDown() {
         LoginUserContextHolder.remove();
+    }
+
+    @Test
+    void uploadExcel_success_shouldCloseInputStream() throws Exception {
+        MinioFileStrategy strategy = new MinioFileStrategy();
+        ReflectionTestUtils.setField(strategy, "minioClient", minioClient);
+        LoginUserContextHolder.setUserId(1001L);
+        InputStream input = mock(InputStream.class);
+        MultipartFile file = createExcelWithStream(input);
+
+        strategy.uploadExcel(file, "user-bucket", "9001.xlsx");
+
+        ArgumentCaptor<PutObjectArgs> args = ArgumentCaptor.forClass(PutObjectArgs.class);
+        verify(minioClient).putObject(args.capture());
+        assertEquals(12L, args.getValue().objectSize());
+        assertEquals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                args.getValue().contentType());
+        verify(input).close();
+    }
+
+    @Test
+    void uploadExcel_sdkFailure_shouldCloseInputStreamAndPropagateFailure() throws Exception {
+        MinioFileStrategy strategy = new MinioFileStrategy();
+        ReflectionTestUtils.setField(strategy, "minioClient", minioClient);
+        LoginUserContextHolder.setUserId(1001L);
+        InputStream input = mock(InputStream.class);
+        MultipartFile file = createExcelWithStream(input);
+        IOException failure = new IOException("upload failed");
+        when(minioClient.putObject(any(PutObjectArgs.class))).thenThrow(failure);
+
+        assertSame(failure, assertThrows(IOException.class,
+                () -> strategy.uploadExcel(file, "user-bucket", "9001.xlsx")));
+        verify(input).close();
+    }
+
+    private MultipartFile createExcelWithStream(InputStream input) throws IOException {
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.getOriginalFilename()).thenReturn("questions.xlsx");
+        when(file.getSize()).thenReturn(12L);
+        when(file.getInputStream()).thenReturn(input);
+        return file;
     }
 
     @Test

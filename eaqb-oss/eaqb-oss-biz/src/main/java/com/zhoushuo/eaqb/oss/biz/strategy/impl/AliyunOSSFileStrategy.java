@@ -1,15 +1,15 @@
 package com.zhoushuo.eaqb.oss.biz.strategy.impl;
 
 import com.aliyun.oss.OSS;
+import com.aliyun.oss.model.ObjectMetadata;
 import com.zhoushuo.eaqb.oss.biz.config.AliyunOSSProperties;
 import com.zhoushuo.eaqb.oss.biz.enums.ResponseCodeEnum;
 import com.zhoushuo.eaqb.oss.biz.strategy.AbstractFileStrategy;
 import com.zhoushuo.framework.common.exception.BizException;
 import jakarta.annotation.Resource;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.net.URL;
 import java.time.Duration;
 import java.util.Date;
@@ -27,10 +27,13 @@ public class AliyunOSSFileStrategy extends AbstractFileStrategy {
     private OSS ossClient;
 
     @Override
-    @SneakyThrows
-    protected void doUploadByObjectKey(MultipartFile file, String bucketName, String objectKey) {
+    protected void doUploadByObjectKey(String bucketName, String objectKey,
+                                       InputStream input, long size, String contentType) {
         log.info("==> 开始上传文件至阿里云 OSS, objectKey: {}", objectKey);
-        ossClient.putObject(bucketName, objectKey, file.getInputStream());
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(size);
+        metadata.setContentType(contentType);
+        ossClient.putObject(bucketName, objectKey, input, metadata);
         log.info("==> 上传文件至阿里云 OSS 成功, objectKey: {}", objectKey);
     }
 

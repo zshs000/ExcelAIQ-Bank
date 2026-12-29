@@ -8,7 +8,11 @@ import com.zhoushuo.framework.biz.context.holder.LoginUserContextHolder;
 import com.zhoushuo.framework.common.exception.BizException;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.io.InputStream;
 
 /**
  * 文件上传策略的模板基类。
@@ -20,7 +24,6 @@ import org.springframework.web.multipart.MultipartFile;
 public abstract class AbstractFileStrategy implements FileStrategy {
 
     @Override
-    @SneakyThrows
     public String uploadExcel(MultipartFile file, String bucketName, String objectName) {
         String objectKey = ObjectPathConstants.buildExcelObjectKey(currentUserId(), objectName);
         doUpload(file, bucketName, objectKey, FileConstants.FILE_TYPE_EXCEL);
@@ -28,7 +31,6 @@ public abstract class AbstractFileStrategy implements FileStrategy {
     }
 
     @Override
-    @SneakyThrows
     public String uploadAvatar(MultipartFile file, String bucketName) {
         String objectKey = ObjectPathConstants.buildAvatarObjectKey(currentUserId());
         doUpload(file, bucketName, objectKey, FileConstants.FILE_TYPE_IMAGE);
@@ -36,7 +38,6 @@ public abstract class AbstractFileStrategy implements FileStrategy {
     }
 
     @Override
-    @SneakyThrows
     public String uploadBackground(MultipartFile file, String bucketName) {
         String objectKey = ObjectPathConstants.buildBackgroundObjectKey(currentUserId());
         doUpload(file, bucketName, objectKey, FileConstants.FILE_TYPE_IMAGE);
@@ -50,13 +51,19 @@ public abstract class AbstractFileStrategy implements FileStrategy {
     private void doUpload(MultipartFile file, String bucketName, String objectKey, String expectedFileType) {
         validateFileNotEmpty(file);
         validateFileType(file, expectedFileType);
-        doUploadByObjectKey(file, bucketName, objectKey);
+        String contentType = MediaTypeFactory.getMediaType(file.getOriginalFilename())
+                .orElse(MediaType.APPLICATION_OCTET_STREAM)
+                .toString();
+        try (InputStream input = file.getInputStream()) {
+            doUploadByObjectKey(bucketName, objectKey, input, file.getSize(), contentType);
+        }
     }
 
     /**
-     * 子类实现：将文件上传到具体存储厂商。
+     * 同步上传文件，调用方负责关闭输入流。
      */
-    protected abstract void doUploadByObjectKey(MultipartFile file, String bucketName, String objectKey);
+    protected abstract void doUploadByObjectKey(String bucketName, String objectKey,
+                                                InputStream input, long size, String contentType);
 
     private void validateFileNotEmpty(MultipartFile file) {
         if (file == null || file.getSize() == 0 || file.isEmpty()) {

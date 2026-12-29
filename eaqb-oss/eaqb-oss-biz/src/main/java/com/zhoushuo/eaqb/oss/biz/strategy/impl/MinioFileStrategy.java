@@ -11,8 +11,8 @@ import io.minio.http.Method;
 import jakarta.annotation.Resource;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
@@ -27,13 +27,14 @@ public class MinioFileStrategy extends AbstractFileStrategy {
 
     @Override
     @SneakyThrows
-    protected void doUploadByObjectKey(MultipartFile file, String bucketName, String objectKey) {
+    protected void doUploadByObjectKey(String bucketName, String objectKey,
+                                       InputStream input, long size, String contentType) {
         log.info("==> 开始上传文件至 Minio, objectKey: {}", objectKey);
         minioClient.putObject(PutObjectArgs.builder()
                 .bucket(bucketName)
                 .object(objectKey)
-                .stream(file.getInputStream(), file.getSize(), -1)
-                .contentType(file.getContentType())
+                .stream(input, size, -1)
+                .contentType(contentType)
                 .build());
         log.info("==> 上传文件至 Minio 成功, objectKey: {}", objectKey);
     }
