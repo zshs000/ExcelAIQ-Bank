@@ -21,9 +21,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -34,6 +36,8 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class QuestionCrudAppService {
+
+    private static final int IMPORT_BATCH_SIZE = 1000;
 
     private static final List<String> MUTABLE_STATUSES = List.of(
             QuestionProcessStatusEnum.WAITING.getCode(),
@@ -48,6 +52,9 @@ public class QuestionCrudAppService {
 
     @Autowired
     private QuestionAccessSupport questionAccessSupport;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     /**
      * 批量导入题目。
@@ -67,10 +74,7 @@ public class QuestionCrudAppService {
      *   <li>导入执行结果再由 dto 内部的 {@code success / failedCount / errorMessage / errorType} 表达</li>
      * </ul>
      */
-    @Transactional(rollbackFor = Exception.class)
     public Response<BatchImportQuestionResponseDTO> batchImportQuestions(BatchImportQuestionRequestDTO request) {
-        log.info("开始批量导入题目，请求数量: {}", request != null ? request.getQuestions().size() : 0);
-
         if (request == null || request.getQuestions() == null || request.getQuestions().isEmpty()) {
             log.warn("批量导入题目参数为空");
             return Response.fail(ResponseCodeEnum.PARAM_NOT_VALID.getErrorCode(), "导入题目列表不能为空");
@@ -81,56 +85,57 @@ public class QuestionCrudAppService {
         log.info("当前用户ID: {}, 导入题目数量: {}", currentUserId, totalCount);
 
         try {
-            List<QuestionDO> questionDOList = new ArrayList<>();
+            List<QuestionDO> rows = new ArrayList<>(totalCount);
             LocalDateTime now = LocalDateTime.now();
-
-            for (QuestionDTO dto : request.getQuestions()) {
-                Long questionId = Long.valueOf(distributedIdGeneratorRpcService.nextQuestionBankEntityId());
-                QuestionDO questionDO = QuestionDO.builder()
-                        .id(questionId)
-                        .content(dto.getContent())
-                        .answer(dto.getAnswer())
-                        .analysis(dto.getAnalysis())
-                        .processStatus(QuestionProcessStatusEnum.WAITING.getCode())
-                        .createdBy(currentUserId)
-                        .createdTime(now)
-                        .updatedTime(now)
-                        .build();
-                questionDOList.add(questionDO);
+            var questions = request.getQuestions().iterator();
+            for (int start = 0; start < totalCount; start += IMPORT_BATCH_SIZE) {
+                int count = Math.min(IMPORT_BATCH_SIZE, totalCount - start);
+                for (Long id : distributedIdGeneratorRpcService.nextQuestionBankEntityIds(count)) {
+                    QuestionDTO dto = questions.next();
+                    rows.add(QuestionDO.builder()
+                            .id(id)
+                            .content(dto.getContent())
+                            .answer(dto.getAnswer())
+                            .analysis(dto.getAnalysis())
+                            .processStatus(QuestionProcessStatusEnum.WAITING.getCode())
+                            .createdBy(currentUserId)
+                            .createdTime(now)
+                            .updatedTime(now)
+                            .build());
+                }
             }
 
-            int successCount = questionDOMapper.batchInsert(questionDOList);
-            if (successCount != totalCount) {
-                log.warn("批量导入题目数量不一致，用户ID: {}, 期望数量: {}, 实际数量: {}",
-                        currentUserId, totalCount, successCount);
-                return Response.success(buildBatchImportFailureResult(
-                        totalCount,
-                        successCount,
-                        "导入题目数量不一致，请稍后重试",
-                        ResponseCodeEnum.QUESTION_CREATE_FAILED.getErrorCode()
-                ));
-            }
-
-            log.info("批量导入题目成功，用户ID: {}, 成功数量: {}", currentUserId, successCount);
+            // 先取齐 ID，再在同一事务中分批写入。失败摘要必须在回滚之后构造。
+            transactionTemplate.executeWithoutResult(status -> {
+                for (int start = 0; start < totalCount; start += IMPORT_BATCH_SIZE) {
+                    List<QuestionDO> batch = rows.subList(start, Math.min(start + IMPORT_BATCH_SIZE, totalCount));
+                    if (questionDOMapper.batchInsert(batch) != batch.size()) {
+                        throw new BizException(ResponseCodeEnum.QUESTION_CREATE_FAILED.getErrorCode(),
+                                "导入题目数量不一致，请稍后重试");
+                    }
+                }
+            });
+            log.info("批量导入题目成功，用户ID: {}, 成功数量: {}", currentUserId, totalCount);
             return Response.success(BatchImportQuestionResponseDTO.builder()
                     .success(true)
                     .totalCount(totalCount)
-                    .successCount(successCount)
+                    .successCount(totalCount)
                     .failedCount(0)
                     .build());
+        } catch (BizException e) {
+            return Response.success(buildBatchImportFailureResult(totalCount, e.getErrorMessage(), e.getErrorCode()));
         } catch (Exception e) {
             log.error("批量导入题目系统错误，用户ID: {}", currentUserId, e);
             String errorMsg = "导入失败，请稍后重试";
-            if (e instanceof RuntimeException && StringUtils.isNotBlank(e.getMessage())) {
-                errorMsg = e.getMessage();
-            } else if (e instanceof DataIntegrityViolationException) {
+            if (e instanceof DataIntegrityViolationException) {
                 errorMsg = "数据库约束冲突，请检查数据";
-            } else if (e instanceof SQLException) {
+            } else if (e instanceof DataAccessException || e instanceof SQLException) {
                 errorMsg = "数据库操作失败，请稍后重试";
+            } else if (e instanceof RuntimeException && StringUtils.isNotBlank(e.getMessage())) {
+                errorMsg = e.getMessage();
             }
             return Response.success(buildBatchImportFailureResult(
                     totalCount,
-                    0,
                     errorMsg,
                     ResponseCodeEnum.SYSTEM_ERROR.getErrorCode()
             ));
@@ -143,15 +148,13 @@ public class QuestionCrudAppService {
      * <p>注意这不是外层 {@code Response.fail(...)}，而是 provider 明确返回的业务失败摘要。</p>
      */
     private BatchImportQuestionResponseDTO buildBatchImportFailureResult(int totalCount,
-                                                                         int successCount,
                                                                          String errorMessage,
                                                                          String errorType) {
-        int normalizedSuccessCount = Math.max(0, Math.min(successCount, totalCount));
         return BatchImportQuestionResponseDTO.builder()
                 .success(false)
                 .totalCount(totalCount)
-                .successCount(normalizedSuccessCount)
-                .failedCount(totalCount - normalizedSuccessCount)
+                .successCount(0)
+                .failedCount(totalCount)
                 .errorMessage(errorMessage)
                 .errorType(errorType)
                 .build();

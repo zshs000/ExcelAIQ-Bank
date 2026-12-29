@@ -34,8 +34,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -85,6 +88,8 @@ class QuestionServiceImplTest {
     private QuestionDispatchService questionDispatchService;
 
     private final QuestionAccessSupport questionAccessSupport = new QuestionAccessSupport();
+    @Spy
+    private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
     @InjectMocks
     private QuestionCrudAppService questionCrudAppService;
 
@@ -121,7 +126,7 @@ class QuestionServiceImplTest {
     void batchImportQuestions_validRequest_shouldInsertAndReturnSuccess() {
         // Given: 当前用户已登录；ID 服务可用；批量入库返回成功条数。
         LoginUserContextHolder.setUserId(1001L);
-        when(distributedIdGeneratorRpcService.nextQuestionBankEntityId()).thenReturn("2001", "2002");
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(2)).thenReturn(List.of(2001L, 2002L));
         when(questionDOMapper.batchInsert(anyList())).thenReturn(2);
 
         BatchImportQuestionRequestDTO request = new BatchImportQuestionRequestDTO();
@@ -146,6 +151,9 @@ class QuestionServiceImplTest {
         verify(questionDOMapper, times(1)).batchInsert(captor.capture());
         List<QuestionDO> inserted = captor.getValue();
         assertEquals(2, inserted.size());
+        verify(distributedIdGeneratorRpcService).nextQuestionBankEntityIds(2);
+        verify(distributedIdGeneratorRpcService, never()).nextQuestionBankEntityId();
+        assertEquals(List.of(2001L, 2002L), inserted.stream().map(QuestionDO::getId).toList());
         assertEquals("WAITING", inserted.get(0).getProcessStatus());
         assertEquals(1001L, inserted.get(0).getCreatedBy());
         assertEquals("题目A", inserted.get(0).getContent());
@@ -155,7 +163,7 @@ class QuestionServiceImplTest {
     void batchImportQuestions_insertThrows_shouldReturnProviderOwnedFailureDto() {
         // Given: 请求合法且已进入导入流程，但批量入库阶段抛出异常。
         LoginUserContextHolder.setUserId(1001L);
-        when(distributedIdGeneratorRpcService.nextQuestionBankEntityId()).thenReturn("2001");
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(1)).thenReturn(List.of(2001L));
         when(questionDOMapper.batchInsert(anyList())).thenThrow(new RuntimeException("批量入库失败"));
 
         BatchImportQuestionRequestDTO request = new BatchImportQuestionRequestDTO();
@@ -175,6 +183,26 @@ class QuestionServiceImplTest {
         assertEquals(1, response.getData().getFailedCount());
         assertEquals("批量入库失败", response.getData().getErrorMessage());
         assertEquals(ResponseCodeEnum.SYSTEM_ERROR.getErrorCode(), response.getData().getErrorType());
+    }
+
+    @Test
+    void batchImportQuestions_secondIdBatchFailure_shouldKeepErrorCodeAndSkipAllWrites() {
+        LoginUserContextHolder.setUserId(1001L);
+        BatchImportQuestionRequestDTO request = new BatchImportQuestionRequestDTO();
+        request.setQuestions(Collections.nCopies(1001, buildQuestionDTO("题目", "A", null)));
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(1000))
+                .thenReturn(LongStream.rangeClosed(1, 1000).boxed().toList());
+        when(distributedIdGeneratorRpcService.nextQuestionBankEntityIds(1))
+                .thenThrow(new BizException("ID-123", "取号失败"));
+
+        var response = questionService.batchImportQuestions(request);
+
+        assertTrue(response.isSuccess());
+        assertFalse(response.getData().isSuccess());
+        assertEquals("ID-123", response.getData().getErrorType());
+        assertEquals("取号失败", response.getData().getErrorMessage());
+        assertEquals(1001, response.getData().getFailedCount());
+        verifyNoInteractions(questionDOMapper);
     }
 
     @Test
