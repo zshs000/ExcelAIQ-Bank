@@ -49,7 +49,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -102,7 +101,9 @@ class ExcelUploadAppServiceTest {
         assertEquals(9001L, vo.getFileId());
         assertEquals("UPLOADED", vo.getStatus());
         assertNull(vo.getPreUploadId());
-        verify(fileInfoDOMapper, times(1)).insert(any(FileInfoDO.class));
+        ArgumentCaptor<FileInfoDO> recordCaptor = ArgumentCaptor.forClass(FileInfoDO.class);
+        verify(fileInfoDOMapper).insert(recordCaptor.capture());
+        assertEquals(Boolean.FALSE, recordCaptor.getValue().getIsDeleted());
         verify(excelFileRecordSupport).markUploadSuccess(any(FileInfoDO.class), eq("excel/123/9001.xlsx"));
     }
 

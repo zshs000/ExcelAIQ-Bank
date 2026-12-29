@@ -29,6 +29,7 @@ public class FileInfoDO {
     //- FAILED ：文件解析失败，需要用户重新上传或修复文件
     private String status;
     // 是否删除标识 - 默认false（未删除）
+    @Builder.Default
     private Boolean isDeleted = false;
 
     // 删除时间 - 仅当isDeleted为true时有意义
